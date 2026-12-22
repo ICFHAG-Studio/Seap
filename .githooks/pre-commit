@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Opt-in only. Never stage anything on behalf of the author.
+set -euo pipefail
+
+list=$(mktemp)
+trap 'rm -f -- "$list"' EXIT
+git diff --cached --name-only -z --diff-filter=ACMR -- '*.md' > "$list"
+files=()
+while IFS= read -r -d '' path; do
+  if [[ ! -f "$path" || -L "$path" ]] || ! git --literal-pathspecs diff --quiet -- "$path"; then
+    printf 'SEAP: %q has unstaged changes or is not a regular file. Format and stage it manually.\n' "$path" >&2
+    exit 1
+  fi
+  files+=("./$path")
+done < "$list"
+((${#files[@]})) || exit 0
+
+if ! npm exec --offline --ignore-scripts --yes --package=prettier@3.8.1 -- prettier --write -- "${files[@]}"; then
+  echo 'SEAP: offline formatting failed. See CONTRIBUTING.md for setup.' >&2
+  exit 1
+fi
+if ! git --literal-pathspecs diff --quiet -- "${files[@]}"; then
+  echo 'SEAP: review the formatted Markdown, stage the intended changes and retry. The index was not updated.' >&2
+  exit 1
+fi

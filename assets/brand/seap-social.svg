@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="title desc">
+  <title id="title">SEAP — Software Engineering Agent Pipeline</title>
+  <desc id="desc">ICFHAG Studio. Built for projects that evolve. A pale sun and a turquoise wave dissolve at opposite ends of an S.</desc>
+  <defs>
+    <radialGradient id="sky" cx="50%" cy="47%" r="60%">
+      <stop stop-color="#236466"/>
+      <stop offset=".56" stop-color="#0c313d"/>
+      <stop offset="1" stop-color="#071c2a"/>
+    </radialGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#fff9df"/>
+      <stop offset=".7" stop-color="#ffe2ac"/>
+      <stop offset="1" stop-color="#ffbf86"/>
+    </linearGradient>
+    <linearGradient id="tide" x2=".85" y2=".55">
+      <stop stop-color="#39827f"/>
+      <stop offset=".45" stop-color="#4fafab"/>
+      <stop offset="1" stop-color="#93dad5"/>
+    </linearGradient>
+    <linearGradient id="foam">
+      <stop stop-color="#63d2c6"/>
+      <stop offset=".6" stop-color="#bcfff1"/>
+      <stop offset="1" stop-color="#69c6ba"/>
+    </linearGradient>
+    <path id="cell" fill-rule="evenodd" d="M0 0h8v8H0z M5.6 4a1.6 1.6 0 1 0-3.2 0 1.6 1.6 0 1 0 3.2 0"/>
+    <path id="pin" d="M0 0h5v5H0z"/>
+    <radialGradient id="ocean" gradientUnits="userSpaceOnUse" cx="957" cy="294" r="675">
+      <stop stop-color="#235b60"/>
+      <stop offset=".55" stop-color="#0d303c"/>
+      <stop offset="1" stop-color="#071c2a"/>
+    </radialGradient>
+  </defs>
+  <rect width="1280" height="640" fill="url(#ocean)"/>
+  <g transform="translate(630 14) scale(1.2)">
+    <path fill="url(#sun)" d="M149 231a107 107 0 0 1 196-59h-9v12h12v12h-12v12h-12v12h12v11z"/>
+    <g fill="#ffe3b3">
+      <use xlink:href="#cell" x="340" y="174"/>
+      <use xlink:href="#cell" x="352" y="186"/>
+      <use xlink:href="#cell" x="340" y="198"/>
+      <use xlink:href="#cell" x="328" y="210"/>
+      <use xlink:href="#cell" x="340" y="222"/>
+      <use xlink:href="#cell" x="364" y="198"/>
+      <use xlink:href="#cell" x="352" y="210"/>
+      <use xlink:href="#cell" x="364" y="222"/>
+      <use xlink:href="#cell" x="376" y="210"/>
+      <use xlink:href="#cell" x="400" y="222"/>
+      <use xlink:href="#pin" x="365" y="175" opacity=".62"/>
+      <use xlink:href="#pin" x="389" y="199" opacity=".82"/>
+      <use xlink:href="#pin" x="389" y="223" opacity=".75"/>
+      <use xlink:href="#pin" x="413" y="211" opacity=".48"/>
+      <use xlink:href="#pin" x="425" y="223" opacity=".38"/>
+    </g>
+    <path fill="#fdf7dc" d="M60 243Q256 235 452 243Q256 251 60 243"/>
+    <path fill="url(#tide)" d="M72 261H259C213 268 161 282 146 313C117 306 87 285 72 261Z"/>
+    <path fill="url(#foam)" d="M319 261H443C419 284 369 292 325 294C265 297 248 303 261 311C226 308 211 301 212 292C215 277 279 266 319 261Z"/>
+    <path fill="url(#tide)" d="M387 310C346 359 264 396 160 390C217 380 301 349 303 336C305 322 277 319 264 317C290 313 349 317 387 310Z"/>
+    <!-- The leading edge breaks along the lower wave, never across the gap above it. -->
+    <path fill="url(#foam)" d="M184 338C198 336 212 332 225 330C245 327 264 332 261 338C254 350 207 361 184 360V354H174V346H184Z"/>
+    <g fill="#7fdfcf">
+      <use xlink:href="#cell" x="174" y="337"/>
+      <use xlink:href="#cell" x="164" y="346"/>
+      <use xlink:href="#cell" x="154" y="337" opacity=".94"/>
+      <use xlink:href="#pin" x="165" y="338"/>
+      <use xlink:href="#pin" x="176" y="355" opacity=".9"/>
+      <use xlink:href="#pin" x="156" y="347" opacity=".8"/>
+      <use xlink:href="#pin" x="145" y="337" opacity=".76"/>
+      <path d="M137 335h3v3h-3zM147 345h3v3h-3z" opacity=".53"/>
+    </g>
+    <g fill="#93dad5">
+      <use xlink:href="#cell" x="124" y="222"/>
+      <use xlink:href="#cell" x="112" y="210" opacity=".75"/>
+      <use xlink:href="#cell" x="88" y="222" opacity=".75"/>
+      <use xlink:href="#pin" x="101" y="223"/>
+      <use xlink:href="#pin" x="89" y="199" opacity=".35"/>
+      <use xlink:href="#pin" x="65" y="223" opacity=".5"/>
+    </g>
+  </g>
+  <g fill="none" stroke="#f1f8ef" stroke-width="19" stroke-linejoin="round" transform="translate(100 205)">
+    <path d="M93 0H27C-8 0-8 51 27 51H64C101 51 101 104 64 104H-1"/>
+    <path d="M215 0H133V104H215M133 51H201"/>
+    <path d="M246 109L295 -2H301L350 109M264 72H332"/>
+    <path d="M391 113V0H443C485 0 485 63 443 63H391"/>
+  </g>
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <text x="92" y="138" font-size="18" font-weight="600" fill="#7dccc4" letter-spacing="4">ICFHAG STUDIO</text>
+    <text x="88" y="391" font-size="32" font-weight="600" fill="#effaf7">Software Engineering Agent Pipeline</text>
+    <text x="89" y="450" font-size="27" fill="#99c4c3">Built for projects that evolve.</text>
+  </g>
+</svg>
