@@ -1,0 +1,14 @@
+---
+name: seap-ue-test
+description: "Automation discovery, latent assertions and PIE; Headless automation -> `references/headless.md`"
+---
+
+# Automation discovery, latent assertions and PIE
+
+Choose a logic test for transformations, an automation fixture for object state, a functional map for world interaction and a network session for authority. Confirm registration module, target guards and context flags. List expected individual tests before launch.
+
+Create a fresh report directory. Confirm map and world readiness, perform one action and observe a state transition. A latent command completing is not an assertion. At deadline record the last observation and explicitly fail unmet requirements. Unbind delegates and release test actors even on failure. Repeat with a reset fixture to detect leaked state.
+
+Compare discovered, started and finished tests. Queue empty may mean zero matches. Preserve crashes, failed assertions and incomplete cases separately. A headless run cannot prove rendering or local input. Record engine, binary, arguments, test and artifact per case.
+
+See [headless diagnostics](references/headless.md) for early exit and lingering processes, or the [worked procedure](references/field-guide.md) for fixture design.

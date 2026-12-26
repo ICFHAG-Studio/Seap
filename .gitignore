@@ -16,3 +16,9 @@ node_modules/
 
 # Private notes, drafts and local reports
 /.local/
+
+# Python and local coordination state
+__pycache__/
+*.py[cod]
+.venv/
+.seap/state/

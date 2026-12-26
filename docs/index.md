@@ -1,0 +1,13 @@
+# SEAP documentation
+
+Start with the question you need answered. The [repository instructions](../AGENTS.md) apply to SEAP itself, not to projects using it.
+
+- What does SEAP ship? [Overview and quick start](../README.md) and [changelog](../CHANGELOG.md).
+- How do I prepare a checkout? [Setup](setup.md) and [contribution checks](../CONTRIBUTING.md).
+- Where will an installer write? [Installation, inspection and removal](install.md).
+- How do I reserve work, review a candidate or verify evidence? [Workflow](workflow.md) and [handoff](handoff.md).
+- Which inputs do those checks expect? [Task compass](examples/task-compass.md), [verification plan](examples/plan.json) and [incomplete report](examples/report.json).
+- Which roles receive a procedure? [Hermes catalog](../integrations/hermes/catalog.toml). See the [integration guides](install.md#optional-integrations) for compatibility and rollback.
+- How do I guide agents in a project? Adapt the [project template](examples/AGENTS.md.example) manually. Preserve existing instructions and replace sample paths with the project's own routes.
+- Is a candidate ready for a hands-on trial? [Manual test checklist](manual-test.md).
+- How do we assess decisions beyond installation? [Independent pilot](pilot.md).

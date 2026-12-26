@@ -6,22 +6,21 @@
 
 SEAP is an engineering framework for the coding agents you already use. It gives developers and reviewers a shared way to describe a change, set its boundaries and decide what evidence would show it worked.
 
-**Design preview.** The handoff template and worked example are ready to use. Agent integrations, an installer and automated verification are not available yet.
+**Think → Do → Verify → Preserve.** Define the outcome and how to check it. Make the change. Test it against that outcome. If it falls short, revisit the plan or implementation. Preserve what worked in a regression test, a documented decision or a reproducible handoff.
 
 ## Why SEAP?
 
-A build can pass while a player still joins a match without a character. SEAP asks the agent to report those two results separately: **build passed; multiplayer behavior not tested**. The next person knows exactly what remains to check.
+An importer and an exporter can pass their own tests and still lose a field when used together. SEAP asks the team to name that round-trip check before implementation and report it separately. If nobody ran it, the reviewer knows exactly what remains open.
 
-- **Keep project decisions in the project.** Use your own architecture, vocabulary and permission rules. Share the verification method, not a particular game's assumptions.
-- **Use only the steps the change needs.** A documentation fix may need a preview and a link check. A multiplayer change may need a second client and an independent reviewer.
-- **Make the result reproducible.** Record the revision, environment, action and observation. Distinguish a failed check from a check that never ran.
-- **Control model usage.** The templates work with a single assistant, a team or a human reviewer. They trigger no background model calls. Your AI client's settings and costs still apply.
+- **Keep project decisions in the project.** Share the verification method without imposing one team's architecture or permissions on another.
+- **Match the checks to the risk.** A link check may be enough for a typo. A data migration needs evidence that existing records survive.
+- **Control model usage.** The workflow requires no background model calls or automatic learning. Sharing a proven practice is a separate decision from sharing session history.
 
 ## Getting started
 
-Copy the [handoff template](docs/handoff.md) into an issue or coding session. Replace the example with one behavior from your project. No installation is required.
+Copy the [handoff template](docs/handoff.md) into an issue or coding session. Describe one outcome and the check that would prove it. No installation is required.
 
-The [Unreal Engine example](docs/handoff.md#example-a-player-joins-a-running-match) shows what to report when only the build has been checked.
+For repeatable checks, follow the [project workflow](docs/workflow.md). To connect SEAP to your project or agent tools, see [installation](docs/install.md).
 
 ## Safety and responsibility
 
@@ -33,7 +32,7 @@ Mistakes can cause data loss, disclosure of confidential information or unexpect
 
 [Report a problem or suggest an improvement](https://github.com/ICFHAG-Studio/Seap/issues/new/choose), or read the [contribution guide](CONTRIBUTING.md) before sending a pull request. For sensitive issues, use the [private reporting channel](.github/SECURITY.md).
 
-The optional Markdown workflow uses Node.js 22.9+ with compatible npm 10 or 11 and Prettier 3.8.1. The optional Git hook also needs Git 2.9+ and Bash 4.4+. See [local setup](docs/setup.md) for commands and tested versions.
+See [local setup](docs/setup.md) for contributor tools and the [changelog](CHANGELOG.md) for version history.
 
 ## Support SEAP
 
@@ -43,6 +42,6 @@ Share a reproducible example, improve the documentation or star the repository. 
 
 Copyright 2026 [Anatoly (@Segitaru)](https://github.com/Segitaru). SEAP is a project of [ICFHAG Studio](https://github.com/ICFHAG-Studio).
 
-Code and documentation are licensed under the [Apache License 2.0](LICENSE). [Separate terms](assets/brand/BRANDING.md) apply to the artwork.
+SEAP code and documentation are licensed under the [Apache License 2.0](LICENSE). [Separate terms](assets/brand/BRANDING.md) apply to the artwork.
 
 When distributing a derivative work, include a readable copy of the applicable attribution from [NOTICE](NOTICE) as described in section 4(d). A separate promotional link or GitHub fork is not required.

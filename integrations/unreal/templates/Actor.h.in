@@ -1,0 +1,46 @@
+${copyright}
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "${name}.generated.h"
+
+UCLASS()
+class ${module}_API A${name} : public AActor
+{
+    GENERATED_BODY()
+
+public:
+    // Blueprint functions
+
+    // C++ functions
+
+    // Bindable delegates
+
+protected:
+    // Blueprint functions and events
+
+    // C++ functions and overrides
+
+    // Bindable delegates
+
+private:
+    // C++ functions
+
+    // Internal delegates
+
+public:
+    // Blueprint properties
+
+    // C++ properties
+
+protected:
+    // Blueprint properties
+
+    // C++ properties
+
+private:
+    // Blueprint properties with explicit private access
+
+    // C++ properties
+};

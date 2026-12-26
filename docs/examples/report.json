@@ -1,0 +1,27 @@
+{
+  "ready": [
+    "import",
+    "export"
+  ],
+  "review": {
+    "plan": "c57d72e1e2cceb851a3f69a3d01d4c013df98c2aae582bc1a0c56cb2dc1bb3c3",
+    "verdict": "APPROVE"
+  },
+  "build": {
+    "engine": "CPython-3.12",
+    "target": "records-cli",
+    "plan": "c57d72e1e2cceb851a3f69a3d01d4c013df98c2aae582bc1a0c56cb2dc1bb3c3",
+    "binary": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "status": "PASS"
+  },
+  "qa": {
+    "plan": "c57d72e1e2cceb851a3f69a3d01d4c013df98c2aae582bc1a0c56cb2dc1bb3c3",
+    "binary": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  "incidents": [],
+  "results": {
+    "Import": "PASS",
+    "Export": "PASS",
+    "ImportThenExport": "NOT RUN"
+  }
+}

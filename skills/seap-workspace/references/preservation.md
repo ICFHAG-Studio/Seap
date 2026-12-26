@@ -1,0 +1,7 @@
+# Preserve worktree contents and evidence before cleanup
+
+Repeat the inventory after landing and during board audits. Card status and tree similarity do not prove ancestry; do not force-delete an unresolved tree.
+
+1. Check `git worktree list --porcelain` and verify the actual root with `git rev-parse --show-toplevel`: a leftover directory can resolve to a parent checkout. Record branch or detached tip, Git operations in progress, and live consumers, including reused verification trees and processes holding files. Stop for an active, locked or ambiguous tree.
+2. Inspect staged and unstaged diffs, untracked and ignored files (`git status --porcelain --ignored -uall`), reports and relevant stashes. Verify target ancestry separately from cleanliness. Preserve unique commits under a durable ref if authorized, and preserve unique file contents, binary patches and reports outside the tree with verified checksums and where they came from. A detached commit may become unreachable after removing its worktree. If preservation, ownership or ancestry is unclear, leave the tree intact.
+3. Recheck the root, consumers, target and preservation immediately before authorized cleanup. Use only non-forced removal and safe branch deletion for verified obsolete refs; never force, reset, stash someone else's work or treat cleanup as landing. Verify the registry and refs afterward and report what was removed, what was preserved and what was skipped.

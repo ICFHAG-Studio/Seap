@@ -1,0 +1,7 @@
+# Character movement corrections
+
+Identify the active movement backend before changing simulation. For Character Movement compare predicted and server mode, floor result, base and acceleration at the same move. Ensure custom intent survives saved move replay; prevent combining moves with incompatible flags using the local extension contract. Compare a static ramp with a moving base under latency. Verify crouch clearance, landing and correction magnitude after replay rather than hiding divergence with smoothing.
+
+- For a bad walking/falling transition, inspect the updated capsule and `FindFloor` result: blocking vs walkable, sweep vs line fallback, floor distance and base identity. Test ramp, ledge and step-up independently. Use penetration-aware movement (`SafeMoveUpdatedComponent` where appropriate) rather than replacing a capsule sweep with a point trace.
+- If only moving bases fail, compare world and base-relative pose and confirm the correction override is called. Check the installed `CharacterMovementComponent` declaration: revisions using `FMovementBaseInterfaceData` may dispatch different correction overloads than older component-pointer implementations. A compiling deprecated overload does not prove the path calls it.
+- For an autonomous-client correction, log input capture, server consumption and replay restoration (for example `FSavedMove_Character::SetMoveFor` and `PrepMoveFor`). Check simulated proxies separately. Mover uses a different pipeline; do not apply the CMC saved-move recipe to it.

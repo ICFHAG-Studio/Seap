@@ -1,0 +1,7 @@
+# Working on <project name>
+
+Use `docs/task-compass.md` to find the affected subsystem and required reading. If the route is missing, use `docs/index.md` to locate the owner and relevant build or test instructions. Read only the sections needed for this task.
+
+Before writing, confirm the assigned checkout, allowed paths and ownership of shared resources. Preserve other contributors' work. Stop before expanding scope or changing shared assets without coordination.
+
+Run the checks for the affected behavior. Report the candidate revision, expected and observed results, and missing checks. Do not treat a successful build as a test of user-visible behavior.

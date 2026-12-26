@@ -1,0 +1,28 @@
+[language]
+conversation = "en"
+tasks = "en"
+
+[workspace]
+max_parallel_tasks = 3
+min_free_gib = 30
+max_worktrees = 2
+
+[build]
+max_batch_tasks = 3
+batch_wait_seconds = 120
+timeout_seconds = 3600
+
+[routes."Record import"]
+paths = ["src/Import", "src/Input"]
+depends = []
+resources = []
+
+[routes."Import validation"]
+paths = ["src/Validation"]
+depends = ["Record import"]
+resources = []
+
+[routes."Record export"]
+paths = ["src/Export"]
+depends = []
+resources = []

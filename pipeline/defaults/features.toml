@@ -1,0 +1,4 @@
+[features]
+parallel_writes = false
+build_batching = true
+editor_integration = false
