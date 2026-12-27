@@ -39,6 +39,8 @@ Use `python install.py HOME --diff`, then `python install.py HOME` for an eligib
 
 Copy updates inherit the recorded roles, packs and `--only` selection. Changing the selection or delivered path set is not supported in place; plan a separate migration. Linked homes are rejected by the shared installer; use the matching dedicated installer for those. Legacy prefixed receipts are not migrated; inspect them with the original installer. For initial advanced delivery use `python installers/install_hermes.py --home HOME` (preview by default); `--force` still needs `--apply` there. That command is not the update path for a transactional copy.
 
+For legacy native copy receipts, SEAP also ships one exact historical base for `profiles/<role>/skills/seap-workspace/SKILL.md`. It uses those bytes only for a selected, installer-owned copy whose recorded source and ownership digests both match, and only when the receipt or incoming text has not already provided a base. If both the owned file and its incoming source changed and there is no proven base, inspection and apply stop without writing. Use the matching checkout and backups to investigate; do not edit the receipt. With a proven base, use the normal update and conflict-resolution commands above.
+
 ```powershell
 python installers/install_hermes.py doctor --home "D:\AgentData\Hermes"
 python installers/install_hermes.py uninstall --home "D:\AgentData\Hermes"

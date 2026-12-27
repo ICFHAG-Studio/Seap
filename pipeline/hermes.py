@@ -18,6 +18,9 @@ ROLES = ('architect', 'hard_architect', 'coder', 'hard_coder', 'reviewer', 'qa_e
 MARK = '.seap-install.json'
 UPDATE_DIR = '.seap-hermes-update'
 _HASH = re.compile('[0-9a-f]{64}')
+# Exact LF blob from 24d7e49d1ba96185c6af8fda1bf4ddc2b9e77a492d2a87e935111b4ea9d5498b:
+# skills/seap-workspace/SKILL.md. This snapshot is merge data, not a delivered skill.
+_WORKSPACE_BASE_SHA = 'bf734a0d36d8701e623c0b6931d61cdb33aff022d3b8e817183861bba2bd7976'
 
 
 def _text_path(name):
@@ -144,6 +147,21 @@ class CopyUpdate:
             for name, data in self.text.items():
                 if record['hashes'].get(name) == record['sources'].get(name) == digest(data):
                     baselines.setdefault(name, data)
+            for role in self.selection['roles']:
+                name = f'profiles/{role}/skills/seap-workspace/SKILL.md'
+                old = record['hashes'].get(name)
+                if name not in self.text or name in baselines or old is None:
+                    continue
+                if old == record['sources'].get(name) == _WORKSPACE_BASE_SHA:
+                    base = plain(HERMES / 'legacy/seap-workspace.md').read_bytes()
+                    if digest(base) != _WORKSPACE_BASE_SHA:
+                        raise ValueError('Invalid bundled legacy seap-workspace base')
+                    baselines[name] = base
+                elif self.sources[name] != old:
+                    local = self.before[name]
+                    if local is None or digest(local) != old:
+                        # KEEP_LOCAL here would commit a receipt that still describes the old text.
+                        raise ValueError(f'Cannot update {name} without a proven seap-workspace base')
         self.noop = (record['distribution'] == self.stamp and record['sources'] == self.sources
                      and (record.get('format') == 2 or 'upstream' in record))
         self.unproven = (sorted(record['hashes'].keys() & self.text.keys() - baselines.keys())
