@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Removed
+
+- Removed SEAP submodule delivery and the SHA-256-to-SHA-1 snapshot exporter. Use a [verified external checkout](docs/install.md#use-a-verified-external-checkout) or a pinned copy for CI and QA. See the [migration note](docs/install/submodule.md) for older receipts and project gitlinks.
+
 ## 0.1.0
 
 Local preview. See [installation](docs/install.md) and the [manual test checklist](docs/manual-test.md).
@@ -13,7 +19,7 @@ Local preview. See [installation](docs/install.md) and the [manual test checklis
 - Project-owned settings, task routing and cooperative write reservations across linked checkouts.
 - Independent review and verification of one candidate against a pinned plan, including interactions between tasks.
 - Eleven [Hermes roles and their procedures](integrations/hermes/catalog.toml), with manual handoff when board permissions or procedures are unavailable.
-- [Unreal project templates and verification](docs/install/unreal.md#verification) and [offline submodule delivery](docs/install/submodule.md).
+- [Unreal project templates and verification](docs/install/unreal.md#verification) and offline submodule delivery (since removed; see the [migration note](docs/install/submodule.md)).
 
 ### Changed
 

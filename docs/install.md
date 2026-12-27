@@ -18,7 +18,7 @@ Review the file list and type `y` to install. The installer detects one top-leve
 
 ### Local Git rules
 
-In a standard Git root, the installer hides local settings under `.seap/` but keeps `.ToMerge` suggestions visible in `git status -uall`. It migrates old exclusions under `# SEAP local files` in `.git/info/exclude`. Separate project or user rules may still hide files. A `Seap` link to this checkout is excluded if present. Tracked files stay tracked. For shared settings use `--no-local-ignore` from the start. Nested projects and external Git directories skip these rules. To undo, restore the previous SEAP block without disturbing other rules.
+In a standard Git root, the installer hides local settings under `.seap/` but keeps `.ToMerge` suggestions visible in `git status -uall`. It migrates old exclusions under `# SEAP local files` in `.git/info/exclude`. Separate project or user rules may still hide files. A `Seap` link to this checkout is excluded if present. Tracked files stay tracked. For shared settings use `--no-local-ignore` from the start. Linked worktrees and external Git directories skip these rules. Do not edit the shared `info/exclude` just to hide a link in one linked worktree; use the external checkout directly instead. To undo a change to a private exclude file, restore the previous SEAP block without disturbing other rules.
 
 ## Updates
 
@@ -37,28 +37,32 @@ Open `.seap/README.md` for the [settings guide](../pipeline/defaults/README.md).
 - [Hermes profiles and skills](install/hermes.md) — use the same command with the Hermes home instead of a project.
 - [Unreal project](install/unreal.md) — inspection, templates, verification and removal.
 
-## Optional ways to share the toolkit
+## Use a verified external checkout
 
-Run from your project root. Use an unused path for `seap`.
-
-**Local development: symlink.** Point to a trusted checkout. Changes there take effect immediately. Keep this machine-specific link out of Git.
-
-```powershell
-New-Item -ItemType SymbolicLink -Path seap -Target 'D:\Tools\Seap'
-```
-
-On macOS or Linux: `ln -s /path/to/Seap seap`. If links are unavailable, run the CLI directly from your checkout.
-
-**Shared project: submodule.** Use a repository with the same Git object format as your project. Replace `SEAP_URL` and `REVIEWED_COMMIT` with the repository URL and approved commit ID. If the formats differ, see [SHA-256 to SHA-1 delivery](install/submodule.md).
+Keep SEAP outside the project checkout. Obtain it from a trusted source and verify the full Git commit and tree against the reviewed pair; stop on a mismatch or any local changes. With Python 3.11+, run the CLI directly from that checkout. For example, in a POSIX shell set `SEAP` and `PROJECT` to the absolute paths of the external checkout and project Git root:
 
 ```sh
-git submodule add SEAP_URL seap
-git -C seap checkout --detach REVIEWED_COMMIT
-git add .gitmodules seap
+git -C "$SEAP" rev-parse HEAD 'HEAD^{tree}'
+git -C "$SEAP" status --porcelain --untracked-files=all
 ```
 
-Review and commit both entries together. Other contributors run `git submodule update --init -- seap` to get the recorded version.
+Expect the reviewed pair and no status entries. Only then inspect the CLI and project install plan:
+
+```sh
+(cd "$SEAP" && python -B -m pipeline --project "$PROJECT" --help &&
+  python -B install.py "$PROJECT" --preview)
+```
+
+Expect CLI help followed by the detected project and its proposed changes, without writes. If the destination or plan is unexpected, stop and correct the inputs before applying anything.
+
+**Optional local development link.** From a standalone project Git root, use the exact name `Seap` at an unused path. Point it to the verified external checkout. Changes there are visible immediately. Do not add the link to Git. On Windows, if your session cannot create symlinks, skip the link and run the CLI directly.
+
+```powershell
+New-Item -ItemType SymbolicLink -Path Seap -Target 'D:\Tools\Seap'
+```
+
+On macOS or Linux, with `SEAP` set as above, use `ln -s "$SEAP" Seap`. Confirm that `Seap` resolves to the reviewed checkout and, after applying the project installer with local exclusions enabled, that `git check-ignore -- Seap` prints `Seap`. If links are unavailable or the path cannot be kept local, use the CLI directly. To undo, remove only the link you created, not its target. See the [migration note](install/submodule.md) for older delivery setups.
 
 ## Pin the distribution
 
-Preview the chosen installer without `--apply`. Check the destination and `distribution` fingerprint. Stop concurrent writers, repeat with `--expect-distribution FINGERPRINT --apply`, then run `doctor`. Keep the matching checkout, settings and receipt for removal. A fingerprint checks contents, not permissions.
+For CI and QA, use a clean copy pinned to the reviewed commit and tree, not a link to a mutable development checkout. Use Hermes copy mode. From the pinned source, preview the dedicated [Hermes](install/hermes.md) or [Unreal](install/unreal.md) installer without `--apply`. Check the destination and record its `distribution` fingerprint. Stop concurrent writers, repeat the same command with `--expect-distribution FINGERPRINT --apply`, then run `doctor` with the matching inputs. On a mismatch, stop and preview the approved source again; do not remove the guard. Keep the matching checkout, settings and receipt for removal. A distribution fingerprint checks contents, not permissions, and is not a [workflow plan pin](workflow.md#check-the-evidence). When moving to a new toolkit, record its fingerprint and obtain a fresh plan pin and evidence for any workflow gate.
