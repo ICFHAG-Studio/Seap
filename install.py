@@ -11,7 +11,7 @@ from pipeline.update import MergeError, preview
 
 def install_team(root, args):
     from pipeline.hermes import CopyUpdate, manage as team
-    update = CopyUpdate(root, args.roles, args.packs)
+    update = CopyUpdate(root, args.roles, args.packs, config_dir=args.config_dir)
     record = update.record
     if record and record['linked']:
         raise ValueError('This is a linked Hermes installation; use the matching dedicated installer')
@@ -46,7 +46,10 @@ def install_team(root, args):
         raise ValueError('No pending update session')
     if args.force and record and record['distribution'] != update.stamp:
         raise ValueError('--force is not an update fallback; preview the update without --force')
-    options = dict(roles=args.roles, packs=args.packs, force=args.force, seed_copy=True)
+    if args.force and record and record['sources'] != update.sources:
+        raise ValueError('--force cannot change Hermes sources; use --config-dir with the original Hermes settings')
+    options = dict(roles=args.roles, packs=args.packs, force=args.force, seed_copy=True,
+                   config_dir=update.config_dir)
     plan = team(root, 'install', **options)
     print('Hermes home:', root)
     print('INSTALL')
@@ -234,6 +237,7 @@ def main():
     cli.add_argument('--abort', action='store_true', help='Discard the pending conflict session')
     from pipeline.hermes import ROLES, PACKS
     cli.add_argument('--hermes', action='store_true', help='Explicitly select a Hermes data root')
+    cli.add_argument('--config-dir', type=Path, help='SEAP settings directory used for Hermes delivery')
     cli.add_argument('--roles', nargs='+', choices=ROLES)
     cli.add_argument('--packs', nargs='+', choices=PACKS)
     cli.add_argument('--force', action='store_true', help='Back up and replace selected Hermes prompts and skill files')
@@ -251,6 +255,8 @@ def main():
             if any(root.glob('*.uproject')) or (root / '.seap').exists() or args.no_local_ignore:
                 raise ValueError('Ambiguous Hermes and project targets')
             return install_team(root, args)
+        if args.config_dir is not None:
+            raise ValueError('--config-dir is only supported for a Hermes data root')
         if args.force or args.roles or args.packs or root.parent.name.lower() == 'profiles':
             raise ValueError('Select a Hermes data root, not a project or individual profile')
         return install_project(root, args)

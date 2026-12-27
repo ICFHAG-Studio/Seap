@@ -104,9 +104,9 @@ def _saved(home, restore):
 class CopyUpdate:
     """Copy-mode adapter: upstream, accepted local text and removal rights differ."""
 
-    def __init__(self, home, roles=None, packs=None, *, config_dir=DEFAULTS, only=None):
+    def __init__(self, home, roles=None, packs=None, *, config_dir=None, only=None):
         self.home = home
-        self.config_dir = config_dir
+        self.config_dir = DEFAULTS if config_dir is None else config_dir
         self.raw, self.record = _read_receipt(home)
         self.selection = _selection(self.record, roles, packs, only=only)
         self.stamp = distribution()
@@ -119,7 +119,25 @@ class CopyUpdate:
             self.engine.verify_bases(required=self.record.get('format') == 2)
 
     def _render(self):
-        return render(self.home, config=settings(self.config_dir), **self.selection)
+        try:
+            config = settings(self.config_dir)
+            return render(self.home, config=config, **self.selection)
+        except (OSError, ValueError) as exc:
+            raise ValueError(f'Use --config-dir with the original Hermes settings: {exc}') from exc
+
+    def _check_route_languages(self, name, base):
+        def language(data):
+            if data is not None:
+                match = re.findall(rb'^Defaults: conversation in ([a-zA-Z0-9-]+); card text in ([a-zA-Z0-9-]+)\.$',
+                                   data, re.MULTILINE)
+                if len(match) == 1:
+                    return match[0]
+
+        incoming = language(self.text[name])
+        if incoming is None or language(base) != incoming:
+            raise ValueError(f'Cannot verify the original Hermes route languages for {name}; '
+                             'use --config-dir with the original Hermes settings. '
+                             'In-place language changes are not supported.')
 
     def check(self):
         distribution(self.stamp)
@@ -138,6 +156,7 @@ class CopyUpdate:
         if not isinstance(seed, dict) or not seed.keys() <= self.text.keys():
             raise ValueError('Invalid Hermes upstream snapshots')
         baselines = {}
+        routes = {f'profiles/{role}/skills/seap-context/references/routes.md' for role in self.selection['roles']}
         for name, text in seed.items():
             if (not isinstance(text, str) or digest(text.encode('utf-8')) != record['sources'].get(name)
                     or record['hashes'].get(name) != record['sources'].get(name)):
@@ -147,21 +166,19 @@ class CopyUpdate:
             for name, data in self.text.items():
                 if record['hashes'].get(name) == record['sources'].get(name) == digest(data):
                     baselines.setdefault(name, data)
-            for role in self.selection['roles']:
-                name = f'profiles/{role}/skills/seap-workspace/SKILL.md'
-                old = record['hashes'].get(name)
-                if name not in self.text or name in baselines or old is None:
-                    continue
-                if old == record['sources'].get(name) == _WORKSPACE_BASE_SHA:
+                elif name in routes and name in record['hashes']:
+                    local = self.before[name]
+                    if local is not None and digest(local) == record['sources'][name]:
+                        baselines.setdefault(name, local)
+        workspaces = {f'profiles/{role}/skills/seap-workspace/SKILL.md' for role in self.selection['roles']}
+        managed = record['hashes'].keys() | record.get('accepted', {}).keys()
+        if record.get('format') != 2:
+            for name in sorted(workspaces & self.text.keys() & record['hashes'].keys() - baselines.keys()):
+                if record['hashes'][name] == record['sources'][name] == _WORKSPACE_BASE_SHA:
                     base = plain(HERMES / 'legacy/seap-workspace.md').read_bytes()
                     if digest(base) != _WORKSPACE_BASE_SHA:
                         raise ValueError('Invalid bundled legacy seap-workspace base')
                     baselines[name] = base
-                elif self.sources[name] != old:
-                    local = self.before[name]
-                    if local is None or digest(local) != old:
-                        # KEEP_LOCAL here would commit a receipt that still describes the old text.
-                        raise ValueError(f'Cannot update {name} without a proven seap-workspace base')
         self.noop = (record['distribution'] == self.stamp and record['sources'] == self.sources
                      and (record.get('format') == 2 or 'upstream' in record))
         self.unproven = (sorted(record['hashes'].keys() & self.text.keys() - baselines.keys())
@@ -170,6 +187,26 @@ class CopyUpdate:
                                    {} if self.noop else self.text,
                                    legacy=(self.raw, baselines) if baselines else None, refresh=not self.noop)
         self.plan = self.engine.preview(expected_inputs=self.before)
+        relevant = {n for n in ((workspaces & managed) | routes) & self.text.keys()
+                    if self.sources[n] != record['sources'][n]}
+        if relevant:
+            # Use the engine's receipt-bound ledger and bind this check to the same plan seal.
+            _, _, bases = self.engine._inspect(self.plan.seal)
+            for name in sorted(relevant):
+                old = record['sources'][name]
+                base = bases.get(name)
+                if base is not None and digest(base) != old:
+                    base = None
+                if name in routes:
+                    local = self.before[name]
+                    if base is None and name not in managed and local is not None and digest(local) == old:
+                        base = local  # Language evidence only; never adopt local bytes as a merge base.
+                    self._check_route_languages(name, base)
+                    if name in managed and self.plan.entries[name].status == Status.KEEP_LOCAL:
+                        raise ValueError(f'Cannot update {name} with unmerged local routes; '
+                                         'use the matching checkout and original --config-dir')
+                elif base is None or self.plan.entries[name].status == Status.KEEP_LOCAL:
+                    raise ValueError(f'Cannot update {name} without a proven seap-workspace base and local text')
         return self.plan
 
     def prepare_receipt(self, files):

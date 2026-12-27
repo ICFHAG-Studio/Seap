@@ -147,6 +147,97 @@ class HermesUpdate(unittest.TestCase):
         self.assertEqual(target.read_bytes(), b'# Resolved fixture\n')
         self.assertIn(workspace('coder'), self.dedicated('doctor')['preserved_text'])
 
+    def test_rework_legacy_workspace_rejects_unknown_base_even_when_clean(self):
+        self.legacy_workspace('coder', base=b'---\nname: seap-workspace\ndescription: Fixture\n---\n')
+        before = self.snapshot()
+        self.assertIn('without a proven seap-workspace base', self.call('--apply', code=2))
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse((self.home / '.seap-hermes-update').exists())
+
+    def test_rework_format2_workspace_without_base_is_not_updated(self):
+        from pipeline.config import digest
+        from pipeline.hermes import CopyUpdate, _copy_engine
+
+        source, legacy, incoming = self.legacy_workspace('coder')
+        path = workspace('coder')
+        target = self.home / path
+        fixture = CopyUpdate(self.home)
+        # Reproduce the old receipt/ledger pair: accepted legacy bytes,
+        # a new recorded source, and no base for that path in the ledger.
+        record = fixture.record
+        accepted = record['hashes'].pop(path)
+        record['sources'][path] = digest(incoming)
+        record.update(format=2, accepted={path: accepted})
+        engine = _copy_engine(self.home, fixture.selection, fixture.stamp, fixture.text, refresh=True)
+        engine.apply(engine.preview(), lambda _: json.dumps(record).encode())
+        self.assertEqual(target.read_bytes(), legacy)
+        target.write_bytes(legacy + b'\nSynthetic later local edit.\n')
+        source.write_bytes(incoming + b'\nSynthetic later upstream edit.\n')
+        before = self.snapshot()
+        for mode in ('--preview', '--apply'):
+            self.assertIn('without a proven seap-workspace base', self.call(mode, code=2))
+            self.assertEqual(self.snapshot(), before)
+
+    def test_rework_custom_config_preserves_routes_and_workspace(self):
+        config = self.root / 'team-settings'
+        shutil.copytree(self.toolkit / 'pipeline/defaults', config)
+        settings = config / 'seap.toml'
+        settings.write_bytes(settings.read_bytes().replace(b'tasks = "en"', b'tasks = "ru"'))
+        options = ('--config-dir', config)
+        source = self.toolkit / WORKSPACE
+        incoming = source.read_bytes()
+        legacy = (self.toolkit / LEGACY_WORKSPACE).read_bytes()
+        source.write_bytes(legacy)
+        self.dedicated('install', *options, '--apply')
+        self.dedicated('doctor', *options)
+        source.write_bytes(incoming)
+        workspace_file = self.home / workspace('coder')
+        workspace_note = b'\nSynthetic workspace note.\n'
+        workspace_file.write_bytes(legacy + workspace_note)
+        routes = {p: p.read_bytes() for p in self.home.glob('profiles/*/skills/seap-context/references/routes.md')}
+        self.assertEqual(len(routes), 11)
+        for data in routes.values():
+            self.assertIn(b'conversation in en; card text in ru.', data)
+        edited = self.home / 'profiles/coder/skills/seap-context/references/routes.md'
+        routes[edited] += b'\nSynthetic local route.\n'
+        edited.write_bytes(routes[edited])
+        before = self.snapshot()
+        for config_args in ((), ('--config-dir', self.toolkit / 'pipeline/defaults'),
+                            ('--config-dir', self.root / 'missing-settings')):
+            for mode in ('--diff', '--apply'):
+                self.assertIn('--config-dir', self.call(*config_args, mode, code=2))
+                self.assertEqual(self.snapshot(), before)
+        self.assertFalse((self.home / '.seap-hermes-update').exists())
+        self.assertIn('NEEDS_MERGE ' + workspace('coder'), self.call(*options, '--diff'))
+        self.assertEqual(self.snapshot(), before)
+        self.call(*options, '--apply')
+        self.assertEqual(workspace_file.read_bytes(), incoming + workspace_note)
+        self.assertEqual({p: p.read_bytes() for p in routes}, routes)
+        self.assertEqual(set(self.dedicated('doctor', *options)['preserved_text']),
+                         {workspace('coder'), edited.relative_to(self.home).as_posix()})
+        before = self.snapshot()
+        self.assertIn('NO_OP', self.call(*options))
+        self.assertEqual(self.snapshot(), before)
+        # A pending transaction must use the same configuration on continue.
+        local_soul = self.home / 'profiles/coder/SOUL.md'
+        upstream_soul = self.toolkit / 'integrations/hermes/profiles/coder/SOUL.md'
+        local_soul.write_bytes(b'# Local conflict fixture\n')
+        upstream_soul.write_bytes(b'# Incoming conflict fixture\n')
+        self.assertIn('CONFLICT', self.call(*options, '--apply', code=1))
+        result, = (self.home / '.seap-hermes-update').rglob('*.result')
+        result.write_bytes(b'# Resolved conflict fixture\n')
+        before = self.snapshot()
+        for wrong_args in ((), ('--config-dir', self.toolkit / 'pipeline/defaults')):
+            self.assertIn('--config-dir', self.call(*wrong_args, '--continue', code=2))
+            self.assertEqual(self.snapshot(), before)
+        self.call(*options, '--continue')
+        self.assertEqual(local_soul.read_bytes(), b'# Resolved conflict fixture\n')
+        self.dedicated('doctor', *options)
+        self.dedicated('uninstall', *options, '--apply')
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(edited.read_bytes(), routes[edited])
+        self.assertEqual(workspace_file.read_bytes(), incoming + workspace_note)
+
     def test_legacy_workspace_rejects_unproven_two_sided_change(self):
         self.legacy_workspace('coder', base=b'---\nname: seap-workspace\ndescription: Fixture\n---\n')
         (self.home / workspace('coder')).write_bytes(b'# Local edit without a proven base\n')
