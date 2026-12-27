@@ -2,7 +2,7 @@
 
 ## Before starting a group
 
-1. List the registered worktrees. Confirm the assigned Git root, branch and owner for every participating checkout, including the candidate checkout if separate. Verify the settings in **each** root before claiming work or forming a group: ignored, untracked `.seap/` files do not follow a branch into a linked worktree. The primary checkout's settings do not apply to other roots.
+1. List the registered worktrees. Confirm the assigned Git root, branch and owner for every participating checkout, including the candidate checkout if separate. Verify the settings and [workflow providers](#workflow-providers) in **each** root before claiming work or forming a group: ignored, untracked `.seap/` files do not follow a branch into a linked worktree. The primary checkout's settings do not apply to other roots.
 2. Get the approved `seap.toml` and `features.toml` for each root from the project owner or a project-controlled source. Check language, workspace limits, batch limits and feature switches against policy. `init` seeds toolkit defaults, not project policy; do not use it to replicate an approved configuration.
 3. Where local settings are missing, verify the assigned root and check both paths for redirects as described below before provisioning. With the owner's approval and writers paused, create only the missing TOML files from the approved pair using a copy method that fails if a destination exists. Compare existing files without changing them; stop on a mismatch or unexpected path and ask the owner to reconcile it. Do not copy the whole `.seap` directory, installer receipts, `.seap/state/`, claim databases or shared resource state. If the project tracks its settings, verify the checked-out files instead. Check that intended local files stay ignored; do not stage them.
 
@@ -46,10 +46,55 @@ project/
   AGENTS.md              Project instructions, maintained by the team
   .seap/seap.toml        Languages and limits
   .seap/features.toml    Feature switches
+  .seap/providers.toml   Optional workflow provider overrides
   docs/task-compass.md   Domains, required reading and shared change areas
 ```
 
 The [defaults](../pipeline/defaults) seed new projects. Edit the project copy, not a linked toolkit. Under `[language]`, `conversation` and `tasks` default to `en` and can be changed independently. Under `[build]`, `batch_wait_seconds` limits group formation; `timeout_seconds` is a deadline for the external build runner to enforce. SEAP does not launch builds. Adapt the [instructions example](examples/AGENTS.md.example) manually if needed.
+
+## Workflow providers
+
+Before claiming work or forming a group, inspect provider selection in **each** participating Git root, including a separate candidate checkout. The optional `.seap/providers.toml` belongs to that root; an ignored local copy does not follow the branch into another worktree. It is separate from `seap.toml` and `features.toml`.
+
+Providers resolve per area: [toolkit defaults](../pipeline/defaults/providers.toml) first, then the explicitly selected harness defaults, then the project's `[providers]` overrides. Omitted keys inherit from the preceding layers. Select the harness with a top-level `harness` setting or `--harness`; if both are supplied, they must agree. With no harness selected, skip the harness layer. The only supported harness is `hermes`. The only provider values are `seap` and `native`: no `auto`, host discovery or fallback when a selected route is blocked.
+
+| Area              | With `seap` (toolkit default)                                         |
+| ----------------- | --------------------------------------------------------------------- |
+| `task_management` | `MANUAL`: track scope, readiness and evidence in an issue or handoff. |
+| `delegation`      | `MANUAL`: hand off to a named owner; SEAP does not dispatch workers.  |
+| `workspace`       | `AVAILABLE`: plan workspaces and reserve slots with `claim`.          |
+| `verification`    | `AVAILABLE`: pin the candidate and verify the recorded evidence.      |
+
+The [Hermes defaults](../integrations/hermes/providers.toml) select `native` for task management and delegation. SEAP reports every `native` route as `BLOCKED`; its suggested action is not proof of an installed adapter, live access or authority. Confirm those separately in the host. `AVAILABLE` identifies a SEAP route, not a guarantee that its prerequisites are met.
+
+### Read-only provider preflight
+
+From the SEAP checkout with Python 3.11 or newer, set `ROOT` to the verified absolute project root as in the [preflight example](#read-only-preflight-example). Without installing or initializing anything, inspect the JSON output for each area's `value`, `source`, `status` and `action`:
+
+```sh
+python -B -m pipeline --project "$ROOT" providers
+python -B -m pipeline --project "$ROOT" providers --check delegation
+```
+
+`providers --check AREA` reports all four areas but returns `0` for `MANUAL` or `AVAILABLE` in the named area, `1` for `BLOCKED`, and `2` for invalid arguments, configuration or paths. Without `--check`, a valid report returns `0` even if it contains blocked areas. On `1`, read the suggested action and do not substitute a route implicitly. On `2`, read the error and resolve it with the project owner before proceeding.
+
+For manual work in direct chat without a board, this partial `.seap/providers.toml` overrides just the two Hermes selections; workspace and verification still inherit `seap`:
+
+```toml
+harness = "hermes"
+
+[providers]
+task_management = "seap"
+delegation = "seap"
+```
+
+After the approved change, rerun the preflight. With this file, both `--check task_management` and `--check delegation` return `0` with `MANUAL` for the selected area. Record the task and the named owner's next action in the [handoff](handoff.md).
+
+### Change providers safely
+
+With the owner's approval, stop writers and pause new claims in all participating roots. Use `audit` and then `release` for each active SEAP claim in its original root with its original run ID. Review unexpected changes before release and confirm all claims and resource slots have been released. Existing receipts can still be audited and released if the provider configuration is invalid; do not delete state to clear them. Apply the approved settings, rerun the preflight in each root, and resume only when the intended routes are confirmed. This is a coordinated change, not live enforcement against other writers or host actions.
+
+`pin` binds the effective provider snapshot (version, selected harness and all four values). Changing the harness or any effective value requires a fresh pin, approval and evidence. Comments or overrides that leave the snapshot unchanged do not change the provider portion of the pin.
 
 ## One map, two tasks
 
