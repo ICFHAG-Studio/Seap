@@ -44,7 +44,7 @@ python installers/install_hermes.py doctor --home "D:\AgentData\Hermes"
 python installers/install_hermes.py uninstall --home "D:\AgentData\Hermes"
 ```
 
-Use the checkout and settings matching the current receipt. Resolve pending updates before running either command. Check the removal plan before adding `--apply`. Removal deletes unchanged installer-owned deliveries or restores the first backed-up original where the file is still removable. Accepted local text is preserved (see `preserved_text` and `retained_backups`); unexpected managed text changes can block removal. Existing settings, comparisons and private backups are not replaced by uninstall. Do not remove profiles used by other sessions.
+Use the checkout and settings matching the current receipt. Resolve pending updates before running either command. Check the removal plan before adding `--apply`. Removal deletes unchanged installer-owned deliveries or restores the first backed-up original where the file is still removable. For transactional copies, `preserved_text` lists paths kept outside removal ownership, including accepted local text and accepted absence. Uninstall leaves that text or absence in place and does not restore any original listed under `retained_backups`. If the text changes or disappears, or an accepted missing file reappears, `doctor` and `uninstall` reject the drift as `Missing or modified`. Existing settings, comparisons and private backups are not replaced by uninstall. Do not remove profiles used by other sessions.
 
 ## Procedure selection
 
