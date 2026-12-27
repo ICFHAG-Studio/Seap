@@ -2,17 +2,187 @@
 import json
 import re
 import tomllib
+from contextlib import nullcontext
 from pathlib import Path
 
 from . import __version__
 
 from .config import DEFAULTS, ROOT, digest, distribution, plain, settings
+from .update import Status
+from .update_session import UpdateSession
 
 HERMES = ROOT / 'integrations/hermes'
 PACKS = ('core', 'kanban', 'game', 'unreal', 'editor')
 ROLES = ('architect', 'hard_architect', 'coder', 'hard_coder', 'reviewer', 'qa_engineer',
          'dev_ops', 'documentation_engineer', 'hermes_steward', 'researcher', 'orchestrator')
 MARK = '.seap-install.json'
+UPDATE_DIR = '.seap-hermes-update'
+_HASH = re.compile('[0-9a-f]{64}')
+
+
+def _text_path(name):
+    return name.endswith('.md')  # Never inspect YAML, sidecars, seeding markers or host state here.
+
+
+def _copy_engine(home, selection, stamp, paths, incoming=None, **options):
+    return UpdateSession(home, 'hermes-copy:' + json.dumps(selection, sort_keys=True), stamp,
+                         incoming or {}, allowlist=paths, receipt=MARK, state_dir=UPDATE_DIR, **options)
+
+
+def _unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError('Duplicate Hermes receipt key')
+    return result
+
+
+def _read_receipt(home):
+    marker = _file(home, MARK)
+    if not marker.exists():
+        return None, None
+    raw = marker.read_bytes()
+    record = json.loads(raw, object_pairs_hook=_unique)
+    if not isinstance(record, dict):
+        raise ValueError('Invalid installation receipt')
+    return raw, record
+
+
+def _selection(existing, roles=None, packs=None, linked=None, only=None):
+    if existing is None:
+        return dict(roles=sorted(ROLES if roles is None else set(roles)),
+                    packs=sorted(PACKS[:-1] if packs is None else set(packs)),
+                    only=None if only is None else sorted(set(only)), linked=bool(linked))
+    choice = {key: existing.get(key) for key in ('roles', 'packs', 'only', 'linked')}
+    for key, allowed in (('roles', ROLES), ('packs', PACKS), ('only', None)):
+        value = choice[key]
+        if key == 'only' and value is None:
+            continue
+        if (not isinstance(value, list) or not value or any(not isinstance(x, str) for x in value)
+                or value != sorted(set(value)) or (allowed is not None and set(value) - set(allowed))):
+            raise ValueError('Invalid Hermes receipt selection')
+    if type(choice['linked']) is not bool or existing.get('layout') != 'native' or existing.get('version') != __version__:
+        raise ValueError('Unsupported Hermes receipt; use the matching original installer')
+    for key, value in dict(roles=roles, packs=packs, only=only, linked=linked).items():
+        if value is not None and (value if key == 'linked' else sorted(set(value))) != choice[key]:
+            raise ValueError('Different Hermes selection; use the original selection')
+    return choice
+
+
+def _receipt_fields(record, files, selection):
+    if record is None:
+        return
+    for key in ('sources', 'hashes', 'restore', 'accepted'):
+        values = record.get(key, {} if key == 'accepted' else None)
+        if (not isinstance(values, dict) or not values.keys() <= files.keys()
+                or any(not isinstance(h, str) or not _HASH.fullmatch(h) for h in values.values())
+                or (key in ('restore', 'accepted') and any(not _text_path(n) for n in values))):
+            raise ValueError(f'Invalid Hermes receipt {key}; retain the original receipt')
+    overlays = record.get('overlays')
+    if (not isinstance(overlays, list) or any(r not in selection['roles'] for r in overlays)
+            or any(_text_path(n) and h != record['sources'].get(n) for n, h in record['hashes'].items())
+            or not isinstance(record.get('distribution'), str) or not _HASH.fullmatch(record['distribution'])
+            or (record.get('format') is not None and (type(record['format']) is not int or record['format'] != 2))
+            or ('accepted' in record and record.get('format') != 2)
+            or record.get('accepted', {}).keys() & record['hashes'].keys()
+            or not record['restore'].keys() <= (record['hashes'].keys() | record.get('accepted', {}).keys())):
+        raise ValueError('Invalid Hermes receipt')
+
+
+def _saved(home, restore):
+    copies = {}
+    for name, token in restore.items():
+        copies[name] = _file(home, '.seap-backups/' + token).read_bytes()
+        if digest(copies[name]) != token:
+            raise ValueError('Damaged rollback copy')
+    return copies
+
+
+class CopyUpdate:
+    """Copy-mode adapter: upstream, accepted local text and removal rights differ."""
+
+    def __init__(self, home, roles=None, packs=None, *, config_dir=DEFAULTS, only=None):
+        self.home = home
+        self.config_dir = config_dir
+        self.raw, self.record = _read_receipt(home)
+        self.selection = _selection(self.record, roles, packs, only=only)
+        self.stamp = distribution()
+        self.files = self._render()
+        self.sources = {n: digest(b) for n, b in self.files.items()}
+        self.text = {n: b for n, b in self.files.items() if _text_path(n)}
+        self.engine = _copy_engine(home, self.selection, self.stamp, self.text)
+        if self.record is not None and not self.engine.interrupted():
+            _receipt_fields(self.record, self.files, self.selection)
+            self.engine.verify_bases(required=self.record.get('format') == 2)
+
+    def _render(self):
+        return render(self.home, config=settings(self.config_dir), **self.selection)
+
+    def check(self):
+        distribution(self.stamp)
+        if self._render() != self.files:
+            raise ValueError('Hermes rendering changed; preview again')
+
+    def inspect(self):
+        record = self.record
+        self.before = self.engine.inputs()
+        if self.before[MARK] != self.raw or not record or record['linked']:
+            raise ValueError('Hermes receipt or copy selection changed')
+        if record['sources'].keys() != self.files.keys():
+            raise ValueError('Hermes delivery paths changed; inspect with the previous checkout before migrating')
+        self.saved = _saved(self.home, record['restore'])
+        seed = record.get('upstream', {})
+        if not isinstance(seed, dict) or not seed.keys() <= self.text.keys():
+            raise ValueError('Invalid Hermes upstream snapshots')
+        baselines = {}
+        for name, text in seed.items():
+            if (not isinstance(text, str) or digest(text.encode('utf-8')) != record['sources'].get(name)
+                    or record['hashes'].get(name) != record['sources'].get(name)):
+                raise ValueError('Hermes upstream snapshot does not match receipt')
+            baselines[name] = text.encode('utf-8')
+        if record.get('format') != 2:
+            for name, data in self.text.items():
+                if record['hashes'].get(name) == record['sources'].get(name) == digest(data):
+                    baselines.setdefault(name, data)
+        self.noop = (record['distribution'] == self.stamp and record['sources'] == self.sources
+                     and (record.get('format') == 2 or 'upstream' in record))
+        self.unproven = (sorted(record['hashes'].keys() & self.text.keys() - baselines.keys())
+                         if record.get('format') != 2 else [])
+        self.engine = _copy_engine(self.home, self.selection, self.stamp, self.text,
+                                   {} if self.noop else self.text,
+                                   legacy=(self.raw, baselines) if baselines else None, refresh=not self.noop)
+        self.plan = self.engine.preview(expected_inputs=self.before)
+        return self.plan
+
+    def prepare_receipt(self, files):
+        self.check()
+        record = self.record
+        if _saved(self.home, record['restore']) != self.saved:
+            raise ValueError('Hermes restore copies changed; preview again')
+        owned = {n: h for n, h in record['hashes'].items() if n not in self.text}
+        accepted = {}
+        for name, final in files.items():
+            original = self.before[name]
+            old_hash = digest(original) if original is not None else None
+            if final is None:
+                if name in record['restore']:
+                    raise ValueError(f'Missing backed-up profile text: {name}')
+                continue
+            h = digest(final)
+            if (old_hash is not None and old_hash == record['hashes'].get(name)
+                    and h == self.sources[name]):
+                owned[name] = h
+            elif (final != original or self.plan.entries[name].status == Status.NEEDS_MERGE
+                  or old_hash == record.get('accepted', {}).get(name)):
+                accepted[name] = h
+            elif name in record['hashes']:
+                # Keep the prior observation, so doctor still flags unknown edits.
+                accepted[name] = record['hashes'][name]
+            elif name in record.get('accepted', {}):
+                accepted[name] = record['accepted'][name]
+        payload = dict(record, format=2, distribution=self.stamp, sources=self.sources,
+                       hashes=owned, accepted=accepted)
+        payload.pop('upstream', None)
+        return (json.dumps(payload, sort_keys=True, indent=2) + '\n').encode('utf-8')
 
 
 def render(home, roles, packs, config, linked, only=None):
@@ -99,7 +269,8 @@ def _directory(path):
     return path
 
 
-def manage(home, action, *, apply=False, roles=None, packs=None, linked=False, config_dir=DEFAULTS, only=None, reconnect=False, expect_distribution=None, force=False):
+def manage(home, action, *, apply=False, roles=None, packs=None, linked=None, config_dir=DEFAULTS, only=None,
+           reconnect=False, expect_distribution=None, force=False, seed_copy=False):
     home = Path(home).expanduser().absolute()
     for parent in reversed(home.parents):
         # Allow existing directory aliases above the requested root (e.g. /var on macOS).
@@ -112,37 +283,30 @@ def manage(home, action, *, apply=False, roles=None, packs=None, linked=False, c
     marker = plain(home / MARK)
     if action not in ('install', 'doctor', 'uninstall'):
         raise ValueError('Unknown action')
-    existing = None
-    if marker.exists():
-        if not marker.is_file():
-            raise ValueError(f'Invalid installation receipt: {marker}')
-        existing = json.loads(marker.read_text(encoding='utf-8'))
-        if not isinstance(existing, dict):
-            raise ValueError('Invalid installation receipt')
-        if existing.get('version') != __version__:
-            raise ValueError('Use the original installer version to inspect or uninstall')
-        if action != 'install':
-            roles, packs, linked = existing['roles'], existing['packs'], existing['linked']
-    elif action != 'install':
+    raw, existing = _read_receipt(home)
+    if existing is None and action != 'install':
         raise ValueError('No installation receipt')
-    roles = sorted(ROLES if roles is None else roles)
-    packs = sorted(PACKS[:-1] if packs is None else packs)
-    if existing and action != 'install':
-        only = existing['only']
-    only = sorted(set(only)) if only is not None else None
+    selection = _selection(existing, roles, packs, linked, only)
+    roles, packs, linked, only = (selection[n] for n in ('roles', 'packs', 'linked', 'only'))
     files = render(home, roles, packs, settings(config_dir), linked, only)
     if force and action != 'install':
         raise ValueError('Force is only available for installation')
     stamp = distribution(expect_distribution)
-    selection = dict(roles=roles, packs=packs, only=only, linked=linked)
-    if existing and (existing.get('layout') != 'native' or any(existing.get(k) != v for k, v in selection.items())):
-        raise ValueError('Different layout or selection; use the original installer and selection for removal')
+    _receipt_fields(existing, files, selection)
+    stamped_copy = existing is not None and existing.get('format') == 2
+    engine = None
+    if not linked and (stamped_copy or plain(home / UPDATE_DIR).exists()):
+        engine = _copy_engine(home, selection, stamp, (n for n in files if _text_path(n)))
+        if engine.pending() is not None:
+            raise ValueError('Finish the pending Hermes update using install.py')
+        engine.verify_bases(required=stamped_copy)
+    if stamped_copy and action == 'install':
+        raise ValueError('Use install.py PATH for an existing transactional Hermes copy')
     if existing and action != 'install' and existing['distribution'] != stamp:
         raise ValueError('Use the matching checkout or update first')
     old = existing['hashes'] if existing else {}
+    accepted = existing.get('accepted', {}) if existing else {}
     restore = dict(existing['restore']) if existing else {}
-    if not isinstance(old, dict) or not set(old) <= files.keys() or not set(restore) <= old.keys():
-        raise ValueError('Invalid receipt or removed paths; inspect with the previous checkout')
     if existing and existing['sources'] != {k: digest(v) for k, v in files.items()} and action != 'install':
         raise ValueError('Use original configuration for inspection or removal')
     overlays = existing['overlays'] if existing else [r for r in roles if _directory(home / 'profiles' / r).exists()]
@@ -159,7 +323,8 @@ def manage(home, action, *, apply=False, roles=None, packs=None, linked=False, c
             raise ValueError(f'Existing file; cannot reconnect: {target}')
         if action != 'install' and not present:
             raise ValueError(f'Missing or modified: {target}')
-        if name == 'config.yaml' and present and rel not in old:
+        if name == 'config.yaml' and present and (rel not in old or stamped_copy or seed_copy
+                                                 or 'upstream' in (existing or {})):
             matches = False  # Existing host configs are private; never read, copy or replace them.
             current = None
         else:
@@ -174,7 +339,10 @@ def manage(home, action, *, apply=False, roles=None, packs=None, linked=False, c
                 raise ValueError('Damaged rollback copy')
             originals[rel] = saved
         if action != 'install':
-            if not matches and name == 'config.yaml':
+            if rel in accepted:
+                if current is None or digest(current) != accepted[rel]:
+                    raise ValueError(f'Missing or modified: {target}')
+            elif not matches and name == 'config.yaml':
                 unverified.append(rel)
             elif not matches and rel in old:
                 raise ValueError(f'Missing or modified: {target}')
@@ -203,20 +371,38 @@ def manage(home, action, *, apply=False, roles=None, packs=None, linked=False, c
         owned[rel] = digest(payload)
     receipt = dict(layout='native', version=__version__, distribution=stamp, **selection,
                    sources={k: digest(v) for k, v in files.items()}, hashes=owned, restore=restore, overlays=overlays)
+    if seed_copy and not linked:
+        receipt['upstream'] = {n: files[n].decode('utf-8') for n, h in owned.items()
+                               if _text_path(n) and digest(files[n]) == h
+                               and (n in created or n in replaced or n in (existing or {}).get('upstream', {}))}
     plan = dict(target='Hermes profiles only', home=str(home), action=action, **selection, files=len(files),
                 version=__version__, distribution=stamp, unverified_configs=unverified, reconnect=reconnect,
                 to_merge=pending, replace=list(replaced), create=list(created), remove=remove,
-                restore=list(originals) if action == 'uninstall' else [], changed=False)
+                restore=[n for n in remove if n in originals] if action == 'uninstall' else [], changed=False)
+    if stamped_copy:
+        plan['preserved_text'] = sorted(accepted)
+        plan['retained_backups'] = sorted(originals.keys() - set(remove))
+    if seed_copy and action == 'install':
+        plan['receipt_before'] = digest(raw) if raw is not None else None
+        plan['replacement_before'] = {n: digest(b) for n, b in replaced.items()}
     if not apply or action == 'doctor':
         return plan
     if action == 'uninstall':
-        for rel in remove:
-            if rel in originals:
-                _replace(home / rel, originals[rel])
-            else:
-                (home / rel).unlink()
-        marker.unlink()
-        prune(home, [r for r in remove if r.split('/')[1] not in overlays])
+        with engine.exclusive() if engine else nullcontext():
+            if _read_receipt(home)[0] != raw:
+                raise ValueError('Hermes receipt changed; preview again')
+            for rel in remove:
+                if _file(home, rel).read_bytes() != files[rel]:
+                    raise ValueError(f'Missing or modified: {rel}')
+            for rel in remove:
+                if rel in originals:
+                    _replace(home / rel, originals[rel])
+                else:
+                    (home / rel).unlink()
+            if engine:
+                engine.forget_bases()
+            marker.unlink()
+            prune(home, [r for r in remove if r.split('/')[1] not in overlays])
     else:
         if not created and not replaced and receipt == existing:
             return plan
@@ -259,11 +445,11 @@ def manage(home, action, *, apply=False, roles=None, packs=None, linked=False, c
 
 def _file(home, rel):
     target = home / rel
-    for parent in target.parents:
-        if parent == home:
-            break
+    if not target.is_relative_to(home) or '..' in Path(rel).parts:
+        raise ValueError('Path outside Hermes delivery root')
+    for parent in reversed(tuple(p for p in target.parents if p.is_relative_to(home) and p != home)):
         _directory(parent)
-    if plain(target).exists() and not target.is_file():
+    if plain(target).exists() and (not target.is_file() or target.stat().st_nlink != 1):
         raise ValueError(f'Missing or modified: {target}')
     return target
 

@@ -154,11 +154,9 @@ class InstallUpdate(unittest.TestCase):
         self.assertIn('release active claims', self.run_install('--apply', code=2))
         self.assertEqual(self.tree(), before)
 
-    def test_update_switch_removed_and_new_options_rejected_for_hermes(self):
+    def test_update_switch_removed(self):
         before = self.tree()
         self.assertIn('unrecognized arguments: --update', self.run_install('--update', code=2))
-        for option in ('--diff', '--continue', '--abort'):
-            self.assertIn('Hermes does not yet support', self.run_install('--hermes', option, code=2))
         self.assertEqual(self.tree(), before)
 
     def test_recover_project_update_before_receipt_commit(self):

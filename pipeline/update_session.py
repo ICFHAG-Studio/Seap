@@ -172,7 +172,7 @@ class UpdateSession:
     """
 
     def __init__(self, root, selection, revision, incoming, *, allowlist, receipt,
-                 legacy=None, delete_owned=None, initial=(), refresh=False):
+                 legacy=None, delete_owned=None, initial=(), refresh=False, state_dir=STATE):
         root = Path(root)
         if not root.is_absolute() or '..' in root.parts or root == root.parent:
             raise UpdateError('Use an absolute, non-root target directory')
@@ -182,8 +182,11 @@ class UpdateSession:
         if any(not isinstance(s, str) or not s for s in (selection, revision)):
             raise UpdateError('Selection and revision are required')
         allowed = tuple(allowlist)
-        _paths((*allowed, receipt, STATE + '/reserved'))
-        if any(name.lower().startswith(STATE + '/') for name in (*allowed, receipt)):
+        _parts(state_dir)
+        self.state_dir = state_dir
+        _paths((*allowed, receipt, state_dir + '/reserved'))
+        if any(name.lower().startswith(prefix.lower() + '/') for name in (*allowed, receipt)
+               for prefix in {STATE, state_dir}):
             raise UpdateError('Reserved update state path')
         self.allowed = frozenset(allowed)
         self.receipt = receipt
@@ -227,7 +230,7 @@ class UpdateSession:
     def _locate(self, name, *, directory=False):
         if self._target() != self.target:
             raise UpdateError('Target drift')
-        parts = _parts(name)
+        parts = _parts(self._physical(name))
         path = self.root
         parents = []
         for i, part in enumerate(parts):
@@ -243,6 +246,12 @@ class UpdateSession:
             if i < len(parts) - 1:
                 parents.append(_id(info))
         return path, info, parents
+
+    def _physical(self, name):
+        # Journal rows use stable logical names for engine-owned metadata.
+        if name == STATE or name.startswith(STATE + '/'):
+            return self.state_dir + name[len(STATE):]
+        return name
 
     def _read(self, name):
         path, info, parents = self._locate(name)
@@ -277,7 +286,7 @@ class UpdateSession:
 
     @contextmanager
     def _lock(self):
-        self._mkdir(STATE)
+        self._mkdir(self.state_dir)
         path, info, _ = self._locate(LOCK)
         flags = os.O_RDWR | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0)
         if info is None:
@@ -496,7 +505,7 @@ class UpdateSession:
     def _conflict(self, seal, conflicts):
         token = uuid.uuid4().hex
         names = sorted(conflicts)
-        folder = self.root / STATE / token
+        folder = self.root / self.state_dir / token
         folder.mkdir(mode=0o700)
         paths = self._result_names({'id': token, 'names': names})
         for name, path in paths.items():
@@ -506,7 +515,7 @@ class UpdateSession:
         return self._conflict_result(token, paths)
 
     def _conflict_result(self, token, paths):
-        return Result('conflict', token, MappingProxyType({n: self.root / p for n, p in paths.items()}))
+        return Result('conflict', token, MappingProxyType({n: self.root / self._physical(p) for n, p in paths.items()}))
 
     def _own(self, token):
         pending = self._read_pending()
@@ -524,8 +533,8 @@ class UpdateSession:
         _, paths, folder = self._own(token)
         # Retire the session before housekeeping: a crash cannot make an
         # already applied session actionable again.
-        (self.root / PENDING).unlink()
-        self._sync(self.root / STATE)
+        self._locate(PENDING)[0].unlink()
+        self._sync(self.root / self.state_dir)
         try:
             for path in paths.values():
                 self._locate(path)[0].unlink(missing_ok=True)
@@ -632,12 +641,12 @@ class UpdateSession:
 
     def _commit(self, reads, changed, pending_id):
         token = uuid.uuid4().hex
-        folder = self.root / STATE / token
+        folder = self.root / self.state_dir / token
         # Only existing live directories are supported; no unjournaled live
         # mkdir. Fresh-install directory creation stays with the adapter.
         for name in changed:
             path, _, parents = self._locate(name)
-            if len(parents) != len(_parts(name)) - 1:
+            if len(parents) != len(_parts(self._physical(name))) - 1:
                 raise UpdateError(f'Missing destination directory: {path.parent}')
         folder.mkdir(mode=0o700)
         rows = []
@@ -679,8 +688,8 @@ class UpdateSession:
         self._sync(folder)
 
     def _retire(self, folder, expected):
-        (self.root / JOURNAL).unlink()
-        self._sync(self.root / STATE)
+        self._locate(JOURNAL)[0].unlink()
+        self._sync(self.root / self.state_dir)
         # The journal is already retired. Failure to clean known stage files
         # must not misreport the transaction as failed or touch unknown files.
         try:
@@ -732,7 +741,7 @@ class UpdateSession:
             if (not isinstance(name, str) or name in seen or name not in self.allowed | {BASES, self.receipt}
                     or ((name == self.receipt) != (i == len(rows) - 1))
                     or not isinstance(before, list) or len(before) != 4
-                    or not isinstance(before[0], list) or len(before[0]) != len(_parts(name)) - 1
+                    or not isinstance(before[0], list) or len(before[0]) != len(_parts(self._physical(name))) - 1
                     or not all(_file_id(item) for item in before[0])
                     or not _version(before[1:]) or (new is not None and not _version(new, present=True))
                     or (new is None and (before[1] is None or name in {BASES, self.receipt}))

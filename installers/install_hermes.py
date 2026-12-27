@@ -20,7 +20,8 @@ def main():
     cli.add_argument('--roles', choices=ROLES, nargs='+')
     cli.add_argument('--only', nargs='+', help='Keep core and these procedures from selected packs')
     cli.add_argument('--reconnect', action='store_true', help='Use inspected residual folders without replacing files')
-    cli.add_argument('--linked', action='store_true', help='Follow source skill directories during development')
+    cli.add_argument('--linked', action='store_true', default=None,
+                     help='Follow source skill directories during development')
     cli.add_argument('--apply', action='store_true', help='Write changes; preview by default')
     cli.add_argument('--force', action='store_true', help='Back up and replace prompt and skill files, never existing host settings')
     args = cli.parse_args()

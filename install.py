@@ -6,20 +6,63 @@ from pipeline.config import plain
 from pipeline.local_ignore import exclusions, append_exclusions
 from pipeline.project import ProjectUpdate
 from pipeline.providers import checked_project
-from pipeline.update import MergeError
+from pipeline.update import MergeError, preview
 
 
 def install_team(root, args):
-    from pipeline.hermes import manage as team
-    options = dict(roles=args.roles, packs=args.packs, force=args.force)
+    from pipeline.hermes import CopyUpdate, manage as team
+    update = CopyUpdate(root, args.roles, args.packs)
+    record = update.record
+    if record and record['linked']:
+        raise ValueError('This is a linked Hermes installation; use the matching dedicated installer')
+    if update.engine.interrupted() or (record is not None and not args.force):
+        print('Hermes home:', root)
+        print('Roles:', ', '.join(update.selection['roles']))
+        if update.engine.interrupted():
+            return recover_update(update, args)
+        pending = update.engine.pending()
+        if pending is not None:
+            return handle_pending(update, args, pending)
+        if args.continue_update or args.abort:
+            raise ValueError('No pending update session')
+        plan = update.inspect()
+        if update.noop:
+            print('NO_OP: no Hermes copy update needed. Use doctor to inspect delivery.')
+            return
+        print_plan('UPDATE', plan, args.diff)
+        if update.unproven:
+            print('Legacy text without a proven base stays unchanged:', *update.unproven)
+        print('Host configuration and existing .ToMerge files are not inspected or updated.')
+        if args.preview or args.diff or (not args.apply and not confirm('Update these Hermes files?')):
+            return
+        update.check()
+        result = update.engine.apply(plan, update.prepare_receipt)
+        if result.status == 'conflict':
+            show_conflicts(result)
+            return 1
+        print('Hermes copy updated. Use doctor to inspect delivery.')
+        return
+    if args.continue_update or args.abort:
+        raise ValueError('No pending update session')
+    if args.force and record and record['distribution'] != update.stamp:
+        raise ValueError('--force is not an update fallback; preview the update without --force')
+    options = dict(roles=args.roles, packs=args.packs, force=args.force, seed_copy=True)
     plan = team(root, 'install', **options)
     print('Hermes home:', root)
+    print('INSTALL')
     print('Roles:', ', '.join(plan['roles']))
     print('Create:', len(plan['create']), 'Replace:', len(plan['replace']))
     for key in ('replace', 'to_merge'):
         for name in plan[key]:
             print(key, name)
-    if args.preview:
+    if args.diff:
+        before = update.engine.inputs()
+        for name, data in sorted(update.text.items()):
+            diff = preview(None, before[name], data).diff
+            if diff:
+                print(name)
+                print(diff, end='')
+    if args.preview or args.diff:
         return
     if not args.apply and input('Install these Hermes files? [y/N] ').strip().lower() not in ('y', 'yes'):
         print('Cancelled. No files written.')
@@ -31,8 +74,7 @@ def install_team(root, args):
     if result['to_merge']:
         print('Review local differences before using these profiles.')
     else:
-        team(root, 'doctor')
-        print('Verified Hermes files.')
+        print('Use doctor to inspect delivery.')
 
 
 def confirm(question):
@@ -47,6 +89,40 @@ def show_conflicts(pending):
     for name, path in pending.resolutions.items():
         print(f'  {name}: {path}')
     print('Live files unchanged by the conflict. Edit the results, then rerun with --continue or --abort.')
+
+
+def recover_update(update, args):
+    print('RECOVER: an interrupted transaction must be checked before a new preview.')
+    if args.preview or args.diff:
+        return 1
+    if args.continue_update or args.abort:
+        raise ValueError('Run install.py PATH --apply to recover before continuing or aborting')
+    if args.apply or confirm('Recover the interrupted installation?'):
+        update.check()
+        print('Recovery:', update.engine.recover().status)
+        print('Rerun install.py PATH to inspect the target.')
+
+
+def handle_pending(update, args, pending):
+    if args.abort:
+        update.engine.abort(pending.session)
+        print('Conflict session discarded. Live files unchanged.')
+    elif args.continue_update:
+        update.inspect()
+        update.check()
+        update.engine.continue_update(pending.session, update.prepare_receipt)
+        print('Update applied.')
+    else:
+        show_conflicts(pending)
+        return 1
+
+
+def print_plan(action, plan, show_diff):
+    print(action)
+    for name, entry in sorted(plan.entries.items()):
+        print('create' if action == 'INSTALL' else entry.status, name)
+        if show_diff and entry.diff:
+            print(entry.diff, end='')
 
 
 def install_project(root, args):
@@ -80,11 +156,7 @@ def install_project(root, args):
     if args.continue_update or args.abort:
         raise ValueError('No pending update session')
     plan = update.inspect()
-    print(update.action)
-    for name, entry in sorted(plan.entries.items()):
-        print('create' if update.action == 'INSTALL' else entry.status, name)
-        if args.diff and entry.diff:
-            print(entry.diff, end='')
+    print_plan(update.action, plan, args.diff)
     if update.action == 'INSTALL':
         for name, data in update.local.items():
             if data is not None and name not in plan.entries:
@@ -121,9 +193,9 @@ def main():
     cli.add_argument('--apply', action='store_true', help='Apply without prompting')
     cli.add_argument('--preview', action='store_true', help='Show changes only')
     cli.add_argument('--no-local-ignore', action='store_true', help='Do not add local Git exclusions')
-    cli.add_argument('--diff', action='store_true', help='Show the project text comparison without writing')
-    cli.add_argument('--continue', dest='continue_update', action='store_true', help='Apply edited project conflict results')
-    cli.add_argument('--abort', action='store_true', help='Discard the pending project conflict session')
+    cli.add_argument('--diff', action='store_true', help='Show the text comparison without writing')
+    cli.add_argument('--continue', dest='continue_update', action='store_true', help='Apply edited conflict results')
+    cli.add_argument('--abort', action='store_true', help='Discard the pending conflict session')
     from pipeline.hermes import ROLES, PACKS
     cli.add_argument('--hermes', action='store_true', help='Explicitly select a Hermes data root')
     cli.add_argument('--roles', nargs='+', choices=ROLES)
@@ -138,8 +210,8 @@ def main():
         detected = (root / '.seap-install.json').is_file() or (profiles.is_dir() and (
             (root / 'config.yaml').is_file() or any((profiles / r / 'SOUL.md').is_file() for r in ROLES)))
         if detected or args.hermes:
-            if args.diff or args.continue_update or args.abort:
-                raise ValueError('Hermes does not yet support --diff, --continue or --abort')
+            if args.force and (args.diff or args.continue_update or args.abort):
+                raise ValueError('--force cannot be combined with --diff, --continue or --abort')
             if any(root.glob('*.uproject')) or (root / '.seap').exists() or args.no_local_ignore:
                 raise ValueError('Ambiguous Hermes and project targets')
             return install_team(root, args)
