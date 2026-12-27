@@ -1,3 +1,4 @@
 [providers]
+task_management = "seap"
 workspace = "seap"
 verification = "seap"
