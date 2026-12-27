@@ -1,9 +1,10 @@
 import json
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -141,6 +142,82 @@ class Providers(unittest.TestCase):
                          ['.seap/features.toml'])
         self.call('release', 'writer', '--run', run)
         self.call('audit', 'writer', '--run', run, code=2)
+
+    def test_claim_rechecks_workspace_route_after_write_lock(self):
+        self.call('init', '--apply')
+        self.assertTrue(settings(self.override.parent)['features']['parallel_writes'])
+        self.init_git()
+        build = ('claim', 'first', '--domains', 'Record import', '--paths', 'src/Input', '--resources', 'build')
+        runtime = ('claim', 'second', '--domains', 'Record export', '--paths', 'src/Export', '--resources', 'runtime')
+        first = json.loads(self.call(*build))['run']
+        connect = sqlite3.connect
+        locks = []
+
+        class SwitchOnLock(sqlite3.Connection):
+            def execute(con, sql, *args):
+                cursor = super().execute(sql, *args)
+                if sql == 'BEGIN IMMEDIATE':
+                    locks.append(sql)
+                    # Change the file at lock acquisition, without relying on scheduler timing.
+                    self.config('[providers]\nworkspace = "native"\n')
+                return cursor
+
+        argv = ['pipeline', '--project', str(self.project), *runtime]
+        with patch.object(sqlite3, 'connect', side_effect=lambda db: connect(db, factory=SwitchOnLock)), \
+                patch.object(sys, 'argv', argv), redirect_stdout(StringIO()) as output:
+            code = cli.main()
+
+        self.assertEqual(locks, ['BEGIN IMMEDIATE'])
+        with closing(connect(self.override.parent / 'state/claims.db')) as local, \
+                closing(connect(self.project / '.git/seap-resources.db')) as shared:
+            self.assertEqual(local.execute('SELECT owner FROM claims ORDER BY owner').fetchall(), [('first',)])
+            self.assertEqual(shared.execute('SELECT owner, run FROM active_claims ORDER BY owner').fetchall(),
+                             [('first', first)])
+            self.assertEqual(shared.execute('SELECT name, run FROM slots ORDER BY name').fetchall(), [('build', first)])
+        self.assertEqual(code, 1, output.getvalue())
+        self.assertEqual(json.loads(output.getvalue())['status'], 'BLOCKED')
+        self.call('audit', 'first', '--run', first)
+
+        self.config('[providers]\nworkspace = "seap"\n')
+        second = json.loads(self.call(*runtime))['run']
+        with closing(connect(self.project / '.git/seap-resources.db')) as shared:
+            self.assertEqual(shared.execute('SELECT name, run FROM slots ORDER BY name').fetchall(),
+                             [('build', first), ('runtime', second)])
+        self.call('release', 'second', '--run', second)
+        self.call('release', 'first', '--run', first)
+
+    def test_preview_settings_are_an_optional_pair(self):
+        (self.project / 'Fixture.uproject').write_text('{"EngineAssociation": "5.8"}', encoding='utf-8')
+        previews = (('workspace', 'read', '--active', '0'), ('ue-build', '--target', 'FixtureEditor'))
+        bare = [json.loads(self.call(*args, global_args=('--harness', 'hermes'))) for args in previews]
+        self.config('harness = "hermes"\n')
+        for args, expected in zip(previews, bare):
+            actual = json.loads(self.call(*args))
+            if args[0] == 'workspace':
+                actual.pop('free_gib')  # External disk usage can change between previews.
+                expected.pop('free_gib')
+            self.assertEqual(actual, expected)
+        strict = (('claim', 'writer', '--domains', 'Record import', '--paths', 'src/Input'),
+                  ('batch', '--tasks', 'a'), ('pin', 'missing.json'),
+                  ('verify', '--plan', 'missing.json', '--report', 'missing.json', '--approved-pin', 'a' * 64))
+        for args in strict:
+            self.assertIn('Missing settings', self.call(*args, code=2))
+
+        from pipeline.config import DEFAULTS
+        features = self.override.parent / 'features.toml'
+        seap = self.override.parent / 'seap.toml'
+        for present, absent in ((features, seap), (seap, features)):
+            present.write_bytes((DEFAULTS / present.name).read_bytes())
+            for args in previews:
+                self.assertIn(f'Missing settings: {absent}', self.call(*args, code=2))
+            present.unlink()
+
+        features.write_bytes((DEFAULTS / features.name).read_bytes())
+        seap.write_bytes((DEFAULTS / seap.name).read_bytes().replace(b'timeout_seconds = 3600', b'timeout_seconds = 42'))
+        self.assertEqual(json.loads(self.call(*previews[1]))['timeout_seconds'], 42)
+        features.write_text('[features', encoding='utf-8')
+        for args in previews:
+            self.call(*args, code=2)
 
     def test_pin_verify_and_review_bind_effective_configuration(self):
         self.call('init', '--apply')

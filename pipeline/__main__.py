@@ -10,13 +10,17 @@ from pathlib import Path
 
 from .compass import parse
 from .flow import release, reserve, assess, load, scenarios, valid_id, workspace
-from .config import DEFAULTS, ROOT, plain, settings
+from .config import ROOT, plain, preview_settings, settings
 from .providers import AREAS, HARNESSES, checked_project, describe, resolve
 
 
 # Batch evaluates supplied events; it neither reserves a workspace nor dispatches work.
 PROVIDER_AREA = {'workspace': 'workspace', 'claim': 'workspace', 'pin': 'verification',
                  'verify': 'verification', 'review-workflow': 'verification', 'ue-build': 'verification'}
+
+
+class ClaimRouteBlocked(Exception):
+    pass
 
 
 def init(project, apply, *, expected=None):
@@ -90,8 +94,12 @@ def execute(args):
             return 1
     # Existing receipts are recoverable even when provider or project policy is invalid.
     if args.action not in ('release', 'audit'):
-        preview = args.action == 'actor' or (args.action in ('workspace', 'ue-build') and not config.exists())
-        cfg = settings(DEFAULTS if preview else config)
+        if args.action == 'actor':
+            cfg = settings()
+        elif args.action in ('workspace', 'ue-build'):
+            cfg = preview_settings(config)
+        else:
+            cfg = settings(config)
         limits = cfg['workspace']
     if args.action == 'review-workflow':
         if not cfg['features']['workflow_review']:
@@ -243,8 +251,23 @@ def execute(args):
         limit = limits['max_parallel_tasks']
     base = git(project, 'rev-parse', 'HEAD') if (project / '.git').exists() else None
     run = uuid4().hex
+
+    def check_route():
+        try:
+            current, _ = resolve(project, harness)
+        except (ValueError, OSError) as exc:
+            raise ClaimRouteBlocked(f'Cannot confirm workspace provider before reservation: {exc}') from exc
+        if (current['harness'] != snapshot['harness']
+                or current['providers']['workspace'] != snapshot['providers']['workspace']):
+            raise ClaimRouteBlocked('Workspace provider route changed before reservation; inspect providers and retry.')
+
     state.mkdir(parents=True, exist_ok=True)
-    reserve(db, args.owner, tags, args.paths, sorted(resources), limit, base=base, run=run, shared=shared, isolated=isolated)
+    try:
+        reserve(db, args.owner, tags, args.paths, sorted(resources), limit, base=base, run=run, shared=shared,
+                isolated=isolated, check_route=check_route)
+    except ClaimRouteBlocked as exc:
+        print(json.dumps(dict(area='workspace', status='BLOCKED', reason=str(exc))))
+        return 1
     print(json.dumps(dict(owner=args.owner, run=run, tags=tags, paths=args.paths, base=base,
                           resources=sorted(resources), required=[r.required for r in selected])))
     return 0

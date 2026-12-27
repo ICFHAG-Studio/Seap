@@ -33,7 +33,8 @@ def attach(con, shared):
         con.execute('ATTACH DATABASE ? AS repository', (str(shared),))
 
 
-def reserve(db, owner, tags, paths, resources, limit, *, base=None, run=None, shared=None, isolated=None):
+def reserve(db, owner, tags, paths, resources, limit, *, base=None, run=None, shared=None, isolated=None,
+            check_route=None):
     if not owner.strip() or not tags or not paths:
         raise ValueError('Unresolved owner, tags or paths')
     if any(not re.fullmatch('[a-z][a-z0-9_-]*', t) for t in tags + resources):
@@ -47,6 +48,9 @@ def reserve(db, owner, tags, paths, resources, limit, *, base=None, run=None, sh
     with closing(sqlite3.connect(db)) as con, con:
         attach(con, shared)
         con.execute('BEGIN IMMEDIATE')
+        # Revalidate only after acquiring both write locks, before changing either registry.
+        if check_route is not None:
+            check_route()
         con.execute('CREATE TABLE IF NOT EXISTS claims (owner TEXT PRIMARY KEY, payload TEXT)')
         capacity = limit
         local = con.execute('SELECT owner, payload FROM claims').fetchall()
