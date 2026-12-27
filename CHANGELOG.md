@@ -2,7 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- `python install.py PATH` now handles first install and receipt-driven updates for generic and Unreal projects and eligible native Hermes copy installs. Review with `--preview` or `--diff`. Three-way text updates use a proven local base; conflicts stay in separate result files until resolved. See [updates and recovery](docs/install.md#updates).
+
 ### Removed
+
+- Removed `install.py --update`. Drop the flag from scripts and rerun the same installer against the target; use `--apply` only for explicit non-interactive application.
 
 - Removed SEAP submodule delivery and the SHA-256-to-SHA-1 snapshot exporter. Use a [verified external checkout](docs/install.md#use-a-verified-external-checkout) or a pinned copy for CI and QA. See the [migration note](docs/install/submodule.md) for older receipts and project gitlinks.
 

@@ -4,7 +4,7 @@ For a single task, copy the [handoff template](handoff.md). No installation is r
 
 ## Choose a destination
 
-Use `python install.py PATH` for either a project or an existing [Hermes data root](install/hermes.md). The installer previews the detected destination and asks before writing. For Hermes only, `--force` replaces conflicting role and skill files after backup; host settings remain separate.
+Use `python install.py PATH` for either an existing project directory or an existing [Hermes data root](install/hermes.md). Run it from the trusted SEAP checkout you want to install. The installer previews the detected destination and asks before writing. Use `--preview` to inspect the plan without writes, or `--diff` to include a local-to-incoming text comparison. The diff is not a patch or a prediction of the final merge. `--apply` explicitly skips confirmation; do not combine it with inspection or conflict-session flags.
 
 ## Initialize the project
 
@@ -14,7 +14,7 @@ Run the [installer](../install.py) from your SEAP checkout with the path to your
 python install.py "D:\Projects\Example"
 ```
 
-Review the file list and type `y` to install. The installer detects one top-level `.uproject`, otherwise uses generic settings when none is present, and checks the result. No symlink, agent setup or separate initialization command is required. Use `--preview` to inspect only or `--apply` for an explicit non-interactive install.
+Review the file list and type `y` to install; decline to leave the target unchanged. One top-level `.uproject` selects Unreal; none selects a generic project, and multiple descriptors are rejected. No symlink, agent setup or separate initialization command is required.
 
 ### Local Git rules
 
@@ -22,15 +22,25 @@ In a standard Git root, the installer hides local settings under `.seap/` but ke
 
 ## Updates
 
-After changing the toolkit, stop writers, release active claims and back up the previous toolkit, settings, receipt and exclusions. Run the same installation command again. An Unreal receipt with a different distribution fingerprint triggers an update automatically; a matching installation is checked without recreating dismissed suggestions. `--update` remains available to force reconciliation.
+Before switching toolkit versions, stop writers, release active project claims with their original controller and stop any affected Hermes sessions. Back up the target, including its receipt, private update state and local Git exclusions where applicable. From the new, reviewed checkout, rerun `python install.py PATH --diff`, then `python install.py PATH` to review and confirm. The command does not fetch anything. Remove `--update` from old scripts: it is no longer accepted. Use `python install.py PATH --apply` only for an intentionally non-interactive apply after review, and handle nonzero exits rather than retrying blindly.
 
-Review the proposed changes before confirming. This does not fetch updates or modify agent profiles. For a compatible Unreal receipt it creates missing templates and refreshes the receipt. Existing files stay in place; outdated or edited templates become project-owned. Existing comparison copies may contain older suggestions: finish or set them aside before updating. Generic projects repeat initialization. Incompatible versions or invalid settings require manual migration. Recheck evidence after changing the toolkit. For rollback restore the matching backup and remove only newly created files after inspection.
+A compatible receipt distinguishes an update from a first install. A matching transactional project receipt or matching Hermes copy delivery can report `NO_OP` without asking or writing. This is not a repair: it does not recreate removed suggestions or certify runtime behavior. Projects validate settings and the compass before committing a result, or on a no-op; use the matching adapter's `doctor` where available for delivery inspection.
+
+SEAP compares eligible UTF-8 text against a proven upstream base, the current local text and the incoming template. If only upstream changed, it can replace unchanged local text; if only local text changed, it keeps it. If both changed, apply uses `git merge-file` (have Git on `PATH`), without a repository merge or Git index changes. Preview can report `NEEDS_MERGE` but does not run Git to resolve it. A missing local update file is not recreated. Keep the receipt and local `bases.json` together: project state is under `.seap/state/update/`, Hermes copy state under `.seap-hermes-update/` in the data root. A first one-command Hermes copy install seeds upstream text in `.seap-install.json` before a transactional update moves the base into the ledger. These are private installer files, not shared project settings or general backups.
+
+For a compatible legacy receipt, SEAP only uses base bytes it can prove from receipt snapshots or by matching the incoming template against a recorded digest. It does not infer the base from live files or require you to find a full old checkout just to preview or proceed with proven paths. Text without a proven base stays as-is, including absence; compare it manually with a trusted older template if available. A missing or damaged required ledger is not the same as a legacy receipt: stop and restore the matching state and receipt from backup. Unsupported receipts or invalid project results require inspection, not a forced overwrite. Recheck workflow evidence after changing the toolkit.
+
+### Resolve a conflict or recover an interruption
+
+- `CONFLICT` exits with status 1 and prints a session and the exact editable result paths. Markers such as `<<<<<<< LOCAL` and `>>>>>>> INCOMING` appear only in numbered `<session>/<n>.result` files under the update-state directory above, not in the live files or `.ToMerge` suggestions. No live update or receipt change is applied while a conflict is pending.
+- With the same toolkit, target and selection, edit only the printed result files, keep valid UTF-8 text and remove all conflict markers. Run `python install.py PATH --continue` to validate and apply the pending update. It rejects unresolved or invalid results and changed inputs. Use `python install.py PATH --abort` to discard the pending session without changing live files; after drift, review the new inputs before starting over. Neither flag starts a new update.
+- `RECOVER` means an interrupted transaction needs attention before preview, continue or abort. Keep writers and sessions stopped. Run `python install.py PATH --apply` against the same target with the matching inputs (or rerun without flags and confirm recovery). It rolls back an uncommitted write or finishes bookkeeping for a verified committed write, then exits; rerun preview separately. If recovery refuses drift, retain the journal and backups and stop. Do not delete state to clear the error. Recovery is not an undo of a completed update; for rollback use a matching pre-update backup.
 
 ### Existing files
 
-If a project file differs from a template, SEAP leaves it in place and offers the template alongside it, for example `docs/task-compass.md.ToMerge`. Compare the two, copy the parts you want into the original and remove the comparison file when finished. Existing comparison files are never overwritten. Identical text, including LF/CRLF variations, needs no copy. Invalid settings must be corrected before installation.
+On first install, a differing pre-existing project file is left in place and may get an adjacent suggestion, for example `docs/task-compass.md.ToMerge`. Compare the two, copy the parts you want into the original and remove the suggestion when finished. Identical text, including LF/CRLF variations, needs no copy. Updates do not refresh or recreate `.ToMerge` files, even if they are stale. A matching pre-existing file is not thereby installer-owned, and accepting a merge is not permission for uninstall to delete it. Invalid settings must be corrected before installation.
 
-Open `.seap/README.md` for the [settings guide](../pipeline/defaults/README.md). `AGENTS.md.ToMerge` is a suggestion only, even when no `AGENTS.md` exists. Edit [project settings](workflow.md#project-settings) in the target project. Keep your own `AGENTS.md`. To undo a generic initialization, remove only the newly created files you no longer need. For an Unreal installation use the matching uninstaller below.
+Open `.seap/README.md` for the [settings guide](../pipeline/defaults/README.md). `AGENTS.md.ToMerge` is a suggestion only, even when no `AGENTS.md` exists. Edit [project settings](workflow.md#project-settings) in the target project. Keep your own `AGENTS.md`. Updates leave `.seap/.gitignore` and local Git exclusions alone. There is no dedicated generic `doctor` or uninstaller: check with the shared installer and use your backup and install record to undo only changes you intend to remove. For Unreal use the matching uninstaller below.
 
 ## Optional integrations
 

@@ -1,25 +1,25 @@
 # Install SEAP into an Unreal project
 
-For the [one-command installation](../install.md#initialize-the-project), run `python install.py "D:\Games\Example"` from the SEAP checkout. For separate preview, apply and removal steps, use the commands below. On first installation, differing project files receive adjacent `.ToMerge` templates. Uninstall removes only unchanged installer-owned copies and preserves existing or edited ones. Choose one existing Unreal project. This adapter writes project templates and settings only; it does not install agent profiles, engine binaries, an MCP server or plugins. Windows UE 5.8 and 5.9 are workflow targets, not certification.
+For first install and subsequent [updates](../install.md#updates), run `python install.py "D:\Games\Example"` from the SEAP checkout. On first install, differing project files can receive adjacent `.ToMerge` suggestions; updates do not refresh them. This adapter writes project templates and settings only; it does not install agent profiles, engine binaries, an MCP server or plugins. Windows UE 5.8 and 5.9 are workflow targets, not certification.
 
 ```powershell
 $game = 'D:\Games\Example'
-python installers/install_unreal_project.py --project $game
-python installers/install_unreal_project.py --project $game --apply
+python install.py $game --diff
+python install.py $game
 python installers/install_unreal_project.py doctor --project $game
 python -m pipeline --project $game actor Door --module Game
 python installers/install_unreal_project.py uninstall --project $game
 ```
 
-Select a directory with exactly one `.uproject`. The installer creates missing `.seap/features.toml`, `.seap/seap.toml`, `.seap/.gitignore`, `.seap/templates/Actor.h.in` and `docs/task-compass.md`. Adapt the sample map before use. Existing files are not adopted. Keep `.seap/unreal-install.json` with the project for ownership checks. Doctor reports drift. Append `--apply` to the last command to remove unchanged managed files and the receipt; modified files become project-owned. The CLI still runs from the toolkit checkout. No engine, game code, descriptor or Hermes settings are modified.
+Select a directory with exactly one top-level `.uproject`. On first install, missing files include `.seap/features.toml`, `.seap/seap.toml`, `.seap/.gitignore`, `.seap/templates/Actor.h.in` and `docs/task-compass.md`. Adapt the sample map before use. Existing files are not adopted. Keep `.seap/unreal-install.json` with the local update state for ownership checks and recovery. Updates cover eligible text templates, including `Actor.h.in`, not the descriptor, game code, engine or Hermes home. The CLI still runs from the toolkit checkout.
 
-For a pinned install, follow the [reviewed fingerprint procedure](../install.md#pin-the-distribution). Keep the original checkout for inspection and removal. Customize the project’s routes and limits before issuing claims. If the project is nested in Git, coordinate writes at the worktree root, not in the game subdirectory. See the [project workflow](../workflow.md).
+For a pinned first install, the dedicated adapter supports the [reviewed fingerprint procedure](../install.md#pin-the-distribution). It is not the update command. Customize the project's routes and limits before issuing claims. If the project is nested in Git, coordinate writes at the worktree root, not in the game subdirectory. See the [project workflow](../workflow.md).
 
 ## Removal and recovery
 
-See [updates and local exclusions](../install.md#updates). The project installer does not remove local Git rules. Keep the previous receipt and matching toolkit together for rollback.
+Use `doctor` and `uninstall` from the checkout matching the current receipt; resolve pending or interrupted updates with `install.py` first. `doctor` inspects delivery and reports ownership drift; it is not an engine check. The project uninstaller does not remove local Git exclusions. For an earlier installation, keep the corresponding receipt, update state and toolkit with its backup.
 
-Stop workers and release all claims first. Preview uninstall with the same project path; add `--apply` only after inspecting the list of managed and preserved files. Local state and its ignore rule are retained when state exists. A valid edited settings or compass file is a project customization, not permission to overwrite it. Review project-owned ignore rules independently. Restore the previous pinned checkout and retained settings to roll back; do not erase the project or its `.seap` directory to force a reinstall.
+Stop workers and release all claims first. Preview uninstall with the same project path; add `--apply` only after inspecting the list of managed and preserved files. Removal deletes unchanged installer-owned files, the receipt and its base ledger. It preserves edits and pre-existing files; this can include suggestions, but unchanged installer-owned suggestions can be removed. Local workflow state and its ignore rule are retained when state exists. To roll back, restore the matching pre-update backup; do not erase `.seap` to force a reinstall.
 
 ## Verification
 

@@ -6,19 +6,19 @@ From a trusted SEAP checkout, point the same installer at the existing Hermes **
 python install.py "D:\AgentData\Hermes"
 ```
 
-The installer recognizes an existing home by its profile layout or receipt. Use `--hermes` for an empty directory or ambiguous host layout. For a subset add `--roles coder reviewer` and repeat that selection on subsequent installs. It uses repository role names verbatim, including `reviewer` and `qa_engineer`. Skill names stay as declared in the [catalog](../../integrations/hermes/catalog.toml). No second Hermes installation, credentials, permissions or dispatcher changes are required.
+The installer recognizes an existing home by its profile layout or receipt. Use `--hermes` for an existing empty directory or when the Hermes layout is not detected. For a subset add `--roles coder reviewer` on first install. Subsequent runs inherit the receipt's selection; explicit `--roles` and `--packs` must match. Role names are used verbatim, including `reviewer` and `qa_engineer`. Skill names stay as declared in the [catalog](../../integrations/hermes/catalog.toml). The installer does not change permissions or dispatcher settings.
 
 ## Existing profiles
 
-Missing skills are copied. Conflicting prompts and procedures are offered as `.ToMerge` files. Existing comparison files are never overwritten and may contain older suggestions. Compare them before using the profile. Existing profile configurations are not merged or replaced; `config.yaml.ToMerge` shows suggested settings. Preserve existing auto-load entries and credentials. Installation alone does not activate those suggestions. New profiles get starter settings and opt out of bundled skill seeding. Existing profiles retain their seeding policy.
+On first install, missing selected skills are copied. Conflicting prompts and procedures are offered as `.ToMerge` files. Existing comparison files are never overwritten and may contain older suggestions. Compare them before using the profile. Existing profile configurations are not merged or replaced; `config.yaml.ToMerge` shows suggested settings. Preserve existing auto-load entries and credentials. Installation alone does not activate those suggestions. New profiles get starter settings and opt out of bundled skill seeding. Existing profiles retain their seeding policy.
 
 ```powershell
 python install.py "D:\AgentData\Hermes" --roles coder reviewer --force --preview
 ```
 
-`--force` replaces entire conflicting SOUL and selected skill files, **not** directories, host settings or user state. Review the replacement list and remove `--preview` to confirm. Before writing, the installer backs up overwritten content under `.seap-backups/` in the home. Keep that private directory and `.seap-install.json` together. Back up the whole home independently before a live migration. The original home remains selected; start new sessions after review.
+For initial comparison/replacement, `--force` replaces entire conflicting SOUL and selected skill files, **not** directories, host settings or user state. Review the replacement list and remove `--preview` to confirm. Before writing, the installer backs up overwritten content under `.seap-backups/` in the home. Keep that private directory and `.seap-install.json` together. Back up the home independently before a live migration. `--force` is not an update fallback; it cannot be used with `--diff`, `--continue` or `--abort`.
 
-The [catalog](../../integrations/hermes/catalog.toml) maps [role templates](../../integrations/hermes/profiles) to procedures. To use the target project's languages, pass `--config-dir D:\Projects\Example\.seap` to the installer. Without it, the installer uses toolkit defaults, not the current project's settings. Changing the project later does not rewrite installed profiles.
+The [catalog](../../integrations/hermes/catalog.toml) maps [role templates](../../integrations/hermes/profiles) to procedures. To use the target project's languages, pass `--config-dir D:\Projects\Example\.seap` to the dedicated `installers/install_hermes.py` command. The shared `install.py` uses toolkit defaults and has no `--config-dir` or `--only` flag. Changing the project later does not rewrite installed profiles.
 
 The Hermes adapter provides profiles and procedures, not a replacement dispatcher. The coordinator invokes the helpers explicitly. Existing board workspace defaults and mandatory isolation take precedence. No automatic Kanban changes, background analysis, external notifications or runtime tests are performed.
 
@@ -35,14 +35,16 @@ For a build-only specialist use `python installers/install_hermes.py --home D:\A
 
 ## Removal and updates
 
-Repeat the command with the same selection to propose changes from a new checkout. A receipt for a legacy prefixed layout is not migrated; inspect it with the original installer. Different selections require removal first. For advanced options use `python installers/install_hermes.py --home HOME` (preview by default); `--force` still needs `--apply` there. The dedicated command defaults to a disposable home if `--home` is omitted.
+Use `python install.py HOME --diff`, then `python install.py HOME` for an eligible native copy receipt, following the [shared update and recovery procedure](../install.md#updates). Keep affected Hermes sessions and other writers stopped through resolution and inspection; start new sessions only after review. Updates cover selected delivered Markdown (SOUL, skill procedures, references and the generated route index) with a proven base. They do not inspect or update YAML, seeding markers, `.ToMerge` files, or unrelated home state.
+
+Copy updates inherit the recorded roles, packs and `--only` selection. Changing the selection or delivered path set is not supported in place; plan a separate migration. Linked homes are rejected by the shared installer; use the matching dedicated installer for those. Legacy prefixed receipts are not migrated; inspect them with the original installer. For initial advanced delivery use `python installers/install_hermes.py --home HOME` (preview by default); `--force` still needs `--apply` there. That command is not the update path for a transactional copy.
 
 ```powershell
 python installers/install_hermes.py doctor --home "D:\AgentData\Hermes"
 python installers/install_hermes.py uninstall --home "D:\AgentData\Hermes"
 ```
 
-Use the matching checkout and settings. Check the removal plan before adding `--apply`. Removal restores the first backed-up originals, removes unchanged installer-owned files and leaves user settings, comparisons and private backups in place. Modified managed prompts or skills stop removal; review those changes first. Do not remove profiles used by other sessions.
+Use the checkout and settings matching the current receipt. Resolve pending updates before running either command. Check the removal plan before adding `--apply`. Removal deletes unchanged installer-owned deliveries or restores the first backed-up original where the file is still removable. Accepted local text is preserved (see `preserved_text` and `retained_backups`); unexpected managed text changes can block removal. Existing settings, comparisons and private backups are not replaced by uninstall. Do not remove profiles used by other sessions.
 
 ## Procedure selection
 
