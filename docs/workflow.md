@@ -4,23 +4,38 @@
 
 1. List the registered worktrees. Confirm the assigned Git root, branch and owner for every participating checkout, including the candidate checkout if separate. Verify the settings in **each** root before claiming work or forming a group: ignored, untracked `.seap/` files do not follow a branch into a linked worktree. The primary checkout's settings do not apply to other roots.
 2. Get the approved `seap.toml` and `features.toml` for each root from the project owner or a project-controlled source. Check language, workspace limits, batch limits and feature switches against policy. `init` seeds toolkit defaults, not project policy; do not use it to replicate an approved configuration.
-3. Where local settings are missing, with the owner's approval and writers paused, create only the missing TOML files from the approved pair using a copy method that fails if a destination exists. Use a real `.seap` directory, not a symlink or junction. Compare existing files without changing them; stop on a mismatch or unexpected path and ask the owner to reconcile it. Do not copy the whole `.seap` directory, installer receipts, `.seap/state/`, claim databases or shared resource state. If the project tracks its settings, verify the checked-out files instead. Check that intended local files stay ignored; do not stage them.
+3. Where local settings are missing, verify the assigned root and check both paths for redirects as described below before provisioning. With the owner's approval and writers paused, create only the missing TOML files from the approved pair using a copy method that fails if a destination exists. Compare existing files without changing them; stop on a mismatch or unexpected path and ask the owner to reconcile it. Do not copy the whole `.seap` directory, installer receipts, `.seap/state/`, claim databases or shared resource state. If the project tracks its settings, verify the checked-out files instead. Check that intended local files stay ignored; do not stage them.
 
-**Read-only preflight example.** From the SEAP checkout in a POSIX shell, set `ROOT` to the absolute path of a participating Git root and `APPROVED` to the absolute directory containing its approved TOML pair. Run for every root. Check the printed root and branch against the assignment and the registered worktree list before proceeding.
+### Read-only preflight example
+
+From the SEAP checkout in a POSIX shell, set `ROOT` to the absolute path of the assigned Git root and `APPROVED` to the absolute directory containing its approved TOML pair. Repeat for every participating root. Run these stages separately; do not proceed past a failed check.
+
+**1. Verify the assignment.** Inspect the Git output before opening any settings:
 
 ```sh
-(
-  set -e
-  git -C "$ROOT" worktree list --porcelain
-  git -C "$ROOT" rev-parse --show-toplevel
-  git -C "$ROOT" branch --show-current
-  cmp "$APPROVED/seap.toml" "$ROOT/.seap/seap.toml"
-  cmp "$APPROVED/features.toml" "$ROOT/.seap/features.toml"
-  python -B -m pipeline --project "$ROOT" batch --tasks a b --ready a b
-)
+git -C "$ROOT" worktree list --porcelain
+git -C "$ROOT" rev-parse --show-toplevel
+git -C "$ROOT" branch --show-current
 ```
 
-The comparisons require exact bytes. The synthetic two-task snapshot should return `{"status": "FREEZE", "pending": []}` if batching is enabled and the capacity is at least two. If policy forbids grouping, do not enable it to pass this probe. A missing or different file, invalid settings or unexpected result blocks preflight until resolved. `FREEZE` here neither attests to readiness nor checks routing, live ownership or resource availability. Check those separately against the project policy and [task map](#one-map-two-tasks).
+Stop unless `ROOT` itself is the assigned top level and matches a registered worktree entry with the assigned branch. A nested directory is not the root even if Git finds the right repository. Stop on a detached checkout, a branch mismatch or a command error.
+
+**2. Check paths without reading file contents.** Starting at the filesystem root, inspect each component of `ROOT/.seap` and `APPROVED` without following links. Then inspect the metadata of `seap.toml` and `features.toml` in both directories. Require real directories and regular files. Stop on any symlink, junction or other redirection, a missing entry, or uncertainty about the path type. Do not follow a redirect to find a usable copy. If approved provisioning is needed, a missing destination may be created only under a checked, nonredirected path; then restart preflight.
+
+**3. Compare approved settings.** Only after both checks pass, compare exact bytes. Both comparisons must exit zero. Stop on a difference or read error; do not overwrite local files to make the check pass.
+
+```sh
+cmp "$APPROVED/seap.toml" "$ROOT/.seap/seap.toml" &&
+  cmp "$APPROVED/features.toml" "$ROOT/.seap/features.toml"
+```
+
+**4. Probe grouping only when allowed.** Check the approved settings: run this synthetic snapshot only when `[features].build_batching` is `true` and `[build].max_batch_tasks` is at least `2`.
+
+```sh
+python -B -m pipeline --project "$ROOT" batch --tasks a b --ready a b
+```
+
+Expect `{"status": "FREEZE", "pending": []}` and exit zero. Stop on any other result. If policy disallows groups, skip the probe and do not change settings to pass it. If run anyway with batching disabled or capacity below two, the command exits `2`: this rejects the two-task batch, not an otherwise permitted single-task `claim`. Exit `2` can also indicate invalid settings or input; read the error. `FREEZE` here neither attests to readiness nor checks routing, live ownership or resource availability. Check those separately against the project policy and [task map](#one-map-two-tasks).
 
 ## Project settings
 
