@@ -45,7 +45,8 @@ class LocalInstall(unittest.TestCase):
 
     def test_update_preserves_settings_and_previous_ownership(self):
         (self.root / 'Game.uproject').write_text('{}')
-        self.launch('--apply')
+        subprocess.check_call([sys.executable, '-B', ROOT / 'installers/install_unreal_project.py',
+                               '--project', self.root, '--apply'], stdout=subprocess.DEVNULL)
         cfg = self.root / '.seap'
         receipt = cfg / 'unreal-install.json'
         old = json.loads(receipt.read_bytes())
@@ -61,9 +62,9 @@ class LocalInstall(unittest.TestCase):
         self.assertEqual(json.loads(receipt.read_bytes()), old)
         self.launch('--apply')
         self.assertEqual(settings.read_bytes(), custom)
-        self.assertTrue((cfg / 'seap.toml.ToMerge').exists())
-        self.assertTrue((cfg / 'README.md').exists())
-        self.assertTrue((self.root / 'AGENTS.md.ToMerge').exists())
+        self.assertFalse((cfg / 'seap.toml.ToMerge').exists())
+        self.assertFalse((cfg / 'README.md').exists())
+        self.assertFalse((self.root / 'AGENTS.md.ToMerge').exists())
         updated = json.loads(receipt.read_bytes())
         self.assertIn('.seap/features.toml', updated['files'])
         self.assertNotIn('.seap/seap.toml', updated['files'])

@@ -110,7 +110,8 @@ class Bundles(unittest.TestCase):
         (self.project / 'Game.uproject').write_text('{}')
         compass = self.project / 'docs/task-compass.md'
         compass.parent.mkdir()
-        compass.write_bytes(b'project')
+        custom = (ROOT / 'docs/examples/task-compass.md').read_bytes() + b'\nProject policy.\n'
+        compass.write_bytes(custom)
         command = [sys.executable, '-B', ROOT / 'install.py', self.project]
         def launch(answer):
             p = subprocess.run(command, input=answer, text=True, capture_output=True, cwd=self.project.parent)
@@ -119,7 +120,7 @@ class Bundles(unittest.TestCase):
         self.assertIn('ToMerge', launch('n\n'))
         self.assertFalse((self.project / '.seap').exists())
         self.assertIn('Verified', launch('y\n'))
-        self.assertEqual(compass.read_bytes(), b'project')
+        self.assertEqual(compass.read_bytes(), custom)
         self.assertTrue((self.project / '.seap/templates/Actor.h.in').exists())
         self.assertTrue((compass.parent / 'task-compass.md.ToMerge').exists())
         self.assertIn('Verified', launch(''))

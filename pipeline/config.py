@@ -11,16 +11,24 @@ SETTINGS_FILES = ('features.toml', 'seap.toml')
 
 
 def settings(root=DEFAULTS, *, missing_defaults=False):
+    def read(filename):
+        source = plain(root / filename)
+        if missing_defaults and not source.exists():
+            return (DEFAULTS / filename).read_bytes()
+        return source.read_bytes() if source.is_file() else None
+
+    return validate_settings(read, label=lambda name: root / name)
+
+
+def validate_settings(read, *, label=str):
+    """Validate a candidate settings pair without materializing it on disk."""
     values = {}
     for filename in SETTINGS_FILES:
         spec = tomllib.loads((DEFAULTS / filename).read_text(encoding='utf-8'))
-        source = plain(root / filename)
-        if missing_defaults and not source.exists():
-            data = spec
-        else:
-            data = tomllib.loads(source.read_text(encoding='utf-8-sig')) if source.is_file() else None
-        if data is None:
-            raise ValueError(f"Missing settings: {source}; inspect before initializing")
+        raw = read(filename)
+        if raw is None:
+            raise ValueError(f'Missing settings: {label(filename)}; inspect before initializing')
+        data = tomllib.loads(raw.decode('utf-8-sig'))
         if data.keys() != spec.keys():
             raise ValueError(f'Unexpected sections in {filename}')
         for group, defaults in spec.items():

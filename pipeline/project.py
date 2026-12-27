@@ -1,12 +1,17 @@
 """Install project-owned files without editing the engine or existing assets."""
 import json
+import re
 import sqlite3
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import __version__
-from .config import ROOT, digest, distribution, plain, settings
+from .compass import parse
+from .config import ROOT, digest, distribution, plain, settings, validate_settings
 from .flow import LOCAL_SCHEMA, validate_registry_schema
+from .providers import checked_project
+from .update_session import UpdateSession
 
 BASE_FILES = {
     '.seap/README.md': 'pipeline/defaults/README.md',
@@ -17,10 +22,12 @@ BASE_FILES = {
     'docs/task-compass.md': 'docs/examples/task-compass.md',
 }
 UNREAL = {**BASE_FILES, '.seap/templates/Actor.h.in': 'integrations/unreal/templates/Actor.h.in'}
+GENERIC_RECEIPT = '.seap/project-install.json'
+UNREAL_RECEIPT = '.seap/unreal-install.json'
+COMPASS = 'docs/task-compass.md'
 
 
 def _text_digest(content):
-    # These files are text; a Git checkout can change CRLF without changing content.
     return digest(content.replace(b'\r\n', b'\n'))
 
 
@@ -37,147 +44,245 @@ def merge_copy(project, name, template):
     return name + '.ToMerge'
 
 
-def _update(project, receipt, files, stamp, apply):
-    import tempfile
-    import re
-    previous = receipt.read_bytes()
-    record = json.loads(previous)
-    if (not isinstance(record, dict) or record.get('version') != __version__
-            or not re.fullmatch('[a-f0-9]{64}', str(record.get('distribution')))
-            or not isinstance(record.get('files'), dict)):
-        raise ValueError('Unsupported receipt; keep the original installer')
-    settings(receipt.parent, missing_defaults=True)
-    old = record['files']
-    allowed = set(files) | {k + '.ToMerge' for k in files if not k.endswith('.ToMerge')}
-    if any(k not in allowed or not re.fullmatch('[a-f0-9]{64}', str(v)) for k, v in old.items()):
-        raise ValueError('Invalid installation receipt')
-    owned, additions, kept = {}, {}, []
-    for name, data in files.items():
-        side = merge_copy(project, name, data)
-        for key in (name, side):
-            if not key:
-                continue
-            path = project / key
-            checksum = _text_digest(data)
-            if not path.exists():
-                additions[key] = data
-                owned[key] = checksum
-            elif old.get(key) == checksum == _text_digest(path.read_bytes()):
-                owned[key] = checksum
-            else:
-                kept.append(key)
-    updated = dict(version=__version__, distribution=stamp, files=owned)
-    plan = dict(distribution=stamp, previous=digest(previous), create=sorted(additions),
-                preserved=sorted(kept), changed=record != updated or bool(additions))
-    if apply and plan['changed']:
-        created = []
+def _project_target(project):
+    descriptors = sorted(p for p in project.iterdir() if p.suffix.lower() == '.uproject')
+    if not descriptors:
+        return None, None
+    if len(descriptors) != 1:
+        raise ValueError('Select a directory with exactly one .uproject')
+    path = plain(descriptors[0])
+    if not path.is_file() or path.stat().st_nlink != 1:
+        raise ValueError('Expected a regular project descriptor')
+    raw = path.read_bytes()
+    if not isinstance(json.loads(raw.decode('utf-8-sig')), dict):
+        raise ValueError('Expected a JSON project descriptor')
+    return path.name, raw
+
+
+def _template_sources(unreal):
+    files = dict(UNREAL if unreal else BASE_FILES)
+    files.update({name + '.ToMerge': source for name, source in files.items()
+                  if not name.endswith('.ToMerge')})
+    return files
+
+
+def _unique(pairs):
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise ValueError('Duplicate project receipt key')
+    return value
+
+
+def _receipt(raw, allowlist):
+    record = json.loads(raw, object_pairs_hook=_unique)
+    if (not isinstance(record, dict) or set(record) not in (
+            {'version', 'distribution', 'files'}, {'format', 'version', 'distribution', 'files'})
+            or record['version'] != __version__
+            or ('format' in record and (type(record['format']) is not int or record['format'] != 2))
+            or not isinstance(record['distribution'], str) or not re.fullmatch('[a-f0-9]{64}', record['distribution'])
+            or not isinstance(record['files'], dict)
+            or any(name not in allowlist or not isinstance(value, str) or not re.fullmatch('[a-f0-9]{64}', value)
+                   for name, value in record['files'].items())):
+        raise ValueError('Unsupported project receipt; keep the original installer and back up the project')
+    return record
+
+
+def _no_claims(project):
+    state = plain(plain(project / '.seap') / 'state')
+    db = plain(state / 'claims.db')
+    if not db.exists():
+        return
+    try:
+        if not db.is_file() or db.stat().st_nlink != 1:
+            raise ValueError('Expected a private local claim registry')
+        for suffix in ('-journal', '-shm', '-wal'):
+            if plain(db.with_name(db.name + suffix)).exists():
+                raise ValueError('Claim registry is in use or needs recovery')
+        with closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)) as con:
+            con.execute('BEGIN')
+            validate_registry_schema(con, 'main', LOCAL_SCHEMA)
+            active = con.execute('SELECT 1 FROM main.claims LIMIT 1').fetchone()
+    except (ValueError, sqlite3.Error) as exc:
+        raise ValueError('Cannot inspect local claims') from exc
+    if active:
+        raise ValueError('Stop workers and release active claims first')
+
+
+@dataclass
+class ProjectUpdate:
+    """Project adapter for the interactive installer and its transaction engine."""
+
+    root: Path
+
+    def __post_init__(self):
+        self.root = checked_project(self.root)
+        self.target = _project_target(self.root)
+        self.unreal = self.target[0] is not None
+        self.receipt = UNREAL_RECEIPT if self.unreal else GENERIC_RECEIPT
+        self.other_receipt = GENERIC_RECEIPT if self.unreal else UNREAL_RECEIPT
+        self.sources = _template_sources(self.unreal)
+        self.stamp = distribution()
+        self.toolkit = {name: plain(ROOT / src).read_bytes() for name, src in self.sources.items()}
+        self.selection = 'project:unreal' if self.unreal else 'project:generic'
+        self.revision = self.stamp
+        if self.unreal:
+            name, raw = self.target
+            self.revision += ':' + digest(name.encode('utf-8') + b'\0' + raw)
+        self._check_kind()
+        self.engine = self._engine({})
+
+    def _check_kind(self):
+        if plain(plain(self.root / '.seap') / self.other_receipt.split('/')[-1]).exists():
+            raise ValueError('Existing installation for a different project kind; check the project descriptor')
+
+    def _engine(self, incoming, **options):
+        return UpdateSession(self.root, self.selection, self.revision, incoming,
+                             allowlist=self.sources, receipt=self.receipt, **options)
+
+    def inspect(self):
+        self.local = self.engine.inputs()
+        raw = self.local[self.receipt]
+        self.record = _receipt(raw, self.sources) if raw is not None else None
+        if self.record is not None and self.record.get('format') == 2:
+            self.engine.verify_bases(required=True)
+        initial, legacy = {}, None
+        self.unproven = []
+        originals = UNREAL if self.unreal else BASE_FILES
+        if self.record is None:
+            self.action = 'INSTALL'
+            for name in originals:
+                data = self.local[name]
+                if data is None:
+                    initial[name] = self.toolkit[name]
+                elif (not name.endswith('.ToMerge') and _text_digest(data) != _text_digest(self.toolkit[name])
+                      and self.local[name + '.ToMerge'] is None):
+                    initial[name + '.ToMerge'] = self.toolkit[name]
+            incoming = initial
+        elif self.record.get('format') == 2 and self.record['distribution'] == self.stamp:
+            self.action, incoming = 'NO_OP', {}
+        else:
+            self.action = 'UPDATE'
+            incoming = {name: self.toolkit[name] for name in originals
+                        if not name.endswith('.ToMerge') and name != '.seap/.gitignore'}
+            if 'format' not in self.record:
+                # The verified incoming bytes prove an old base only if they
+                # match its recorded digest. Never infer a base from live bytes.
+                old = {name: data for name, data in incoming.items()
+                       if self.record['files'].get(name) == _text_digest(data)}
+                legacy = (raw, old)
+                self.unproven = sorted(set(incoming) - old.keys())
+        self.engine = self._engine(incoming, legacy=legacy, initial=initial,
+                                   refresh=self.action != 'NO_OP')
+        plan = self.engine.preview(expected_inputs=self.local)
+        if self.action == 'NO_OP':
+            self._validate(self.local)
+        return plan
+
+    @staticmethod
+    def _validate(files):
+        validate_settings(lambda name: files[f'.seap/{name}'])
+        if files[COMPASS] is None:
+            raise ValueError(f'Missing {COMPASS}; restore the project copy explicitly')
         try:
-            for key, data in additions.items():
-                dest = project / key
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                with dest.open('xb') as out:
-                    created.append(dest)
-                    out.write(data)
-            with tempfile.NamedTemporaryFile(dir=receipt.parent, delete=False) as tmp:
-                created.append(Path(tmp.name))
-                tmp.write(json.dumps(updated, indent=2).encode())
-            if receipt.read_bytes() != previous:
-                raise ValueError('Receipt changed during update')
-            created[-1].replace(receipt)
-        except (OSError, ValueError):
-            for path in reversed(created):
-                path.unlink(missing_ok=True)
-            raise
-    return plan
+            parse(files[COMPASS].decode('utf-8-sig'))
+        except ValueError as exc:
+            raise ValueError(f'Invalid {COMPASS}: {exc}') from exc
+
+    def check(self):
+        if _project_target(self.root) != self.target:
+            raise ValueError('Project descriptor changed; preview again')
+        self._check_kind()
+        distribution(self.stamp)
+        _no_claims(self.root)
+
+    def prepare_receipt(self, files):
+        self.check()
+        self._validate(files)
+        owned = {}
+        for name, data in files.items():
+            if data is None or _text_digest(data) != _text_digest(self.toolkit[name]):
+                continue
+            old = self.local[name]
+            if (self.record is None and old is None
+                    or self.record is not None and old is not None
+                    and self.record['files'].get(name) == _text_digest(old)):
+                owned[name] = _text_digest(data)
+        return (json.dumps(dict(format=2, version=__version__, distribution=self.stamp, files=owned),
+                           sort_keys=True, indent=2) + '\n').encode('utf-8')
 
 
 def manage(project, action, apply=False, expect_distribution=None):
-    project = plain(Path(project)).resolve(strict=True)
-    descriptors = list(project.glob('*.uproject'))
-    if len(descriptors) != 1:
+    """Compatibility surface of the dedicated Unreal installer."""
+    project = checked_project(Path(project))
+    name, descriptor = _project_target(project)
+    if name is None:
         raise ValueError('Select a directory with exactly one .uproject')
-    descriptor = json.loads(plain(descriptors[0]).read_text(encoding='utf-8-sig'))
-    if not isinstance(descriptor, dict):
-        raise ValueError('Expected a JSON project descriptor')
+    if action not in ('install', 'doctor', 'uninstall'):
+        raise ValueError('Unknown action')
     config = plain(project / '.seap')
-    receipt = plain(config / 'unreal-install.json')
+    receipt = project / UNREAL_RECEIPT
+    if plain(project / GENERIC_RECEIPT).exists():
+        raise ValueError('Existing Generic installation; check the project descriptor')
     stamp = distribution(expect_distribution)
-    files = {}
-    for name, source in UNREAL.items():
-        target = project / name
-        for parent in target.parents:
-            if parent == project:
-                break
-            if plain(parent).exists() and not parent.is_dir():
-                raise ValueError(f'Not a directory: {parent}')
-        if plain(target).exists() and not target.is_file():
-            raise ValueError(f'Not a file: {name}')
-        files[name] = (ROOT / source).read_bytes()
-    if action == 'update':
-        return _update(project, receipt, files, stamp, apply)
-    originals = set(files) - {'AGENTS.md.ToMerge'}
-    suggestions = {'AGENTS.md.ToMerge': files['AGENTS.md.ToMerge']}
-    if action == 'install' and not receipt.exists():
-        for name, content in files.items():
-            side = merge_copy(project, name, content)
-            if side:
-                suggestions[side] = content
-    exists = receipt.exists()
-    if exists:
-        record = json.loads(receipt.read_text(encoding='utf-8'))
-        if not isinstance(record, dict) or record.get('version') != __version__ or record.get('distribution') != stamp:
-            raise ValueError('Use the original project installer version or preview install.py PROJECT --preview')
-        for name in originals:
-            side = name + '.ToMerge'
-            if isinstance(record.get('files'), dict) and side in record['files']:
-                plain(project / side)
-                files[side] = files[name]
-                suggestions[side] = files[name]
-        owned = record.get('files')
-        if not isinstance(owned, dict) or any(
-                k not in files or _text_digest(files[k]) != v for k, v in owned.items()):
-            raise ValueError('Receipt does not match this distribution')
+    sources = _template_sources(True)
+    engine = UpdateSession(project, 'project:unreal', stamp, {}, allowlist=sources, receipt=UNREAL_RECEIPT)
+    if engine.pending() is not None:
+        raise ValueError('Resolve the pending update with install.py first')
+    local = engine.inputs()
+    raw = local[UNREAL_RECEIPT]
+    templates = {name: plain(ROOT / src).read_bytes() for name, src in sources.items()}
+    suggestions = {'AGENTS.md.ToMerge'}
+    names = set(UNREAL)
+    if raw is not None:
+        record = _receipt(raw, sources)
+        engine.verify_bases(required=record.get('format') == 2 and action != 'uninstall')
+        owned = record['files']
+        if record['distribution'] != stamp or any(_text_digest(templates[k]) != v for k, v in owned.items()):
+            raise ValueError('Use the original project installer or preview install.py PROJECT --preview')
+        suggestions.update(n for n in owned if n.endswith('.ToMerge'))
+        names.update(suggestions)
     elif action == 'install':
-        files.update(suggestions)
-        owned = {k: _text_digest(v) for k, v in files.items() if not (project / k).exists()}
+        for name in UNREAL:
+            if not name.endswith('.ToMerge') and local[name] is not None and (
+                    _text_digest(local[name]) != _text_digest(templates[name])):
+                suggestions.add(name + '.ToMerge')
+        names.update(suggestions)
+        owned = {k: _text_digest(templates[k]) for k in names if local[k] is None}
     else:
         raise ValueError('No Unreal project installation receipt')
-    changed = [k for k in owned if exists and (not (project / k).exists()
-               or _text_digest((project / k).read_bytes()) != owned[k])]
-    if action != 'uninstall':
-        if exists or any((config / name).exists() for name in ('features.toml', 'seap.toml')):
-            settings(config, missing_defaults=not exists and action == 'install')
-        if (set(changed) & originals) - {'.seap/features.toml', '.seap/seap.toml', 'docs/task-compass.md'} or (exists and any(not (project / k).exists() for k in originals)):
+    changed = {k for k in owned if raw is not None and (local[k] is None or _text_digest(local[k]) != owned[k])}
+    managed = sorted(set(owned) - changed)
+    if action == 'uninstall':
+        _no_claims(project)
+        if (config / 'state').exists():
+            managed = [k for k in managed if k != '.seap/.gitignore']
+    elif raw is not None or any(local[f'.seap/{n}'] is not None for n in ('features.toml', 'seap.toml')):
+        settings(config, missing_defaults=raw is None)
+    if raw is not None and 'format' not in record and action != 'uninstall':
+        originals = set(UNREAL) - {'AGENTS.md.ToMerge'}
+        editable = {'.seap/seap.toml', '.seap/features.toml', COMPASS}
+        if changed & (originals - editable) or any(local[k] is None for k in originals):
             raise ValueError('Missing or modified project files; review before reinstalling')
-    managed = sorted(set(owned) - set(changed))
-    state = plain(config / 'state')
-    if action == 'uninstall' and state.exists():
-        db = plain(state / 'claims.db')
-        if db.exists():
-            try:
-                with closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)) as con:
-                    # Validate and inspect the same SQLite snapshot.
-                    con.execute('BEGIN')
-                    validate_registry_schema(con, 'main', LOCAL_SCHEMA)
-                    active = con.execute('SELECT 1 FROM main.claims LIMIT 1').fetchone()
-            except (ValueError, sqlite3.Error) as exc:
-                raise ValueError('Cannot inspect local claims') from exc
-            if active:
-                raise ValueError('Stop workers and release active claims first')
-        managed = [k for k in managed if k != '.seap/.gitignore']
-    plan = dict(target='Unreal project only', project=str(project), action=action,
-                version=__version__, distribution=stamp, customized=changed, engine=descriptor.get('EngineAssociation'),
-                to_merge=sorted(suggestions), managed=managed, preserved=sorted(set(files) - set(managed)), changed=False)
-    if not apply or action == 'doctor' or (exists and action == 'install'):
+    plan = dict(target='Unreal project only', project=str(project), action=action, version=__version__,
+                distribution=stamp, customized=sorted(changed),
+                engine=json.loads(descriptor.decode('utf-8-sig')).get('EngineAssociation'),
+                to_merge=sorted(suggestions), managed=managed, preserved=sorted(names - set(managed)), changed=False)
+    if not apply or action == 'doctor' or (raw is not None and action == 'install'):
         return plan
     if action == 'uninstall':
-        for name in managed:
-            (project / name).unlink()
-        receipt.unlink()
-        for folder in (config / 'templates', config):
+        with engine.exclusive():
+            _no_claims(project)
+            if engine.inputs() != local or _project_target(project) != (name, descriptor):
+                raise ValueError('Uninstall inputs changed; inspect again')
+            for path in managed:
+                (project / path).unlink()
+            engine.forget_bases()
+            receipt.unlink()
+            folder = config / 'templates'
             if folder.is_dir() and not any(folder.iterdir()):
                 folder.rmdir()
-    elif action == 'install':
+    else:
+        # Dedicated installer keeps its existing receipt/initial behavior.
         created = []
         try:
             for name in managed:
@@ -185,7 +290,7 @@ def manage(project, action, apply=False, expect_distribution=None):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with target.open('xb') as out:
                     created.append(target)
-                    out.write(files[name])
+                    out.write(templates[name])
             with receipt.open('x', encoding='utf-8') as out:
                 created.append(receipt)
                 json.dump(dict(version=__version__, distribution=stamp, files=owned), out, indent=2)
@@ -193,6 +298,4 @@ def manage(project, action, apply=False, expect_distribution=None):
             for path in reversed(created):
                 path.unlink(missing_ok=True)
             raise
-    else:
-        raise ValueError('Unknown action')
     return plan | {'changed': True}

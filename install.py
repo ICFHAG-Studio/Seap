@@ -2,10 +2,11 @@
 import argparse
 from pathlib import Path
 
-from pipeline.config import plain, settings
-from pipeline.project import manage
+from pipeline.config import plain
 from pipeline.local_ignore import exclusions, append_exclusions
-from pipeline.__main__ import init
+from pipeline.project import ProjectUpdate
+from pipeline.providers import checked_project
+from pipeline.update import MergeError
 
 
 def install_team(root, args):
@@ -34,101 +35,122 @@ def install_team(root, args):
         print('Verified Hermes files.')
 
 
+def confirm(question):
+    if input(question + ' [y/N] ').strip().lower() in ('y', 'yes'):
+        return True
+    print('Cancelled. No files written.')
+    return False
+
+
+def show_conflicts(pending):
+    print('CONFLICT:', pending.session)
+    for name, path in pending.resolutions.items():
+        print(f'  {name}: {path}')
+    print('Live files unchanged by the conflict. Edit the results, then rerun with --continue or --abort.')
+
+
+def install_project(root, args):
+    update = ProjectUpdate(root)
+    print(f"{'Unreal' if update.unreal else 'Generic'} project: {root}")
+    if update.engine.interrupted():
+        print('RECOVER: an interrupted transaction must be checked before a new preview.')
+        if args.preview or args.diff:
+            return 1
+        if args.continue_update or args.abort:
+            raise ValueError('Run install.py PATH --apply to recover before continuing or aborting')
+        if args.apply or confirm('Recover the interrupted installation?'):
+            update.check()
+            print('Recovery:', update.engine.recover().status)
+            print('Rerun install.py PATH to inspect the project.')
+        return
+    pending = update.engine.pending()
+    if pending is not None:
+        if args.abort:
+            update.engine.abort(pending.session)
+            print('Conflict session discarded. Live files unchanged.')
+            return
+        if not args.continue_update:
+            show_conflicts(pending)
+            return 1
+        update.inspect()
+        update.check()
+        update.engine.continue_update(pending.session, update.prepare_receipt)
+        print('Verified project settings. Update applied.')
+        return
+    if args.continue_update or args.abort:
+        raise ValueError('No pending update session')
+    plan = update.inspect()
+    print(update.action)
+    for name, entry in sorted(plan.entries.items()):
+        print('create' if update.action == 'INSTALL' else entry.status, name)
+        if args.diff and entry.diff:
+            print(entry.diff, end='')
+    if update.action == 'INSTALL':
+        for name, data in update.local.items():
+            if data is not None and name not in plan.entries:
+                print('keep', name)
+    if update.unproven:
+        print('Legacy paths without a proven base are kept (including absence):', *update.unproven)
+        print('Back up the project and original receipt; compare these files manually with the previous toolkit.')
+    if update.action == 'NO_OP':
+        print('Verified project settings. No changes.')
+        return
+    print('write receipt', update.receipt)
+    ignore = (exclusions(root) if update.action == 'INSTALL' and not args.no_local_ignore else None)
+    if ignore:
+        print('refresh .git/info/exclude (keep .ToMerge visible):', *ignore[2])
+    if args.preview or args.diff:
+        return
+    if not args.apply and not confirm(f'{update.action.title()} these project files?'):
+        return
+    update.check()
+    if ignore and exclusions(root) != ignore:
+        raise ValueError('Local excludes changed; preview again')
+    result = update.engine.apply(plan, update.prepare_receipt)
+    if result.status == 'conflict':
+        show_conflicts(result)
+        return 1
+    if ignore:
+        append_exclusions(ignore)
+    print('Verified project settings. Compare any .ToMerge files manually.')
+
+
 def main():
-    cli = argparse.ArgumentParser(description=__doc__)
+    cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     cli.add_argument('project', type=Path, help='Project or Hermes data root')
     cli.add_argument('--apply', action='store_true', help='Apply without prompting')
     cli.add_argument('--preview', action='store_true', help='Show changes only')
     cli.add_argument('--no-local-ignore', action='store_true', help='Do not add local Git exclusions')
-    cli.add_argument('--update', action='store_true', help='Reconcile project templates with this checkout')
+    cli.add_argument('--diff', action='store_true', help='Show the project text comparison without writing')
+    cli.add_argument('--continue', dest='continue_update', action='store_true', help='Apply edited project conflict results')
+    cli.add_argument('--abort', action='store_true', help='Discard the pending project conflict session')
     from pipeline.hermes import ROLES, PACKS
     cli.add_argument('--hermes', action='store_true', help='Explicitly select a Hermes data root')
     cli.add_argument('--roles', nargs='+', choices=ROLES)
     cli.add_argument('--packs', nargs='+', choices=PACKS)
     cli.add_argument('--force', action='store_true', help='Back up and replace selected Hermes prompts and skill files')
     args = cli.parse_args()
-    if args.apply and args.preview:
-        cli.error('Choose either --apply or --preview')
+    if sum((args.apply, args.preview or args.diff, args.continue_update, args.abort)) > 1:
+        cli.error('Choose --apply, --preview/--diff, --continue or --abort')
     try:
-        root = plain(args.project).resolve(strict=True)
-        if not root.is_dir():
-            raise ValueError('Expected an existing project directory')
+        root = checked_project(args.project)
         profiles = plain(root / 'profiles')
         detected = (root / '.seap-install.json').is_file() or (profiles.is_dir() and (
             (root / 'config.yaml').is_file() or any((profiles / r / 'SOUL.md').is_file() for r in ROLES)))
         if detected or args.hermes:
+            if args.diff or args.continue_update or args.abort:
+                raise ValueError('Hermes does not yet support --diff, --continue or --abort')
             if any(root.glob('*.uproject')) or (root / '.seap').exists() or args.no_local_ignore:
                 raise ValueError('Ambiguous Hermes and project targets')
             return install_team(root, args)
         if args.force or args.roles or args.packs or root.parent.name.lower() == 'profiles':
             raise ValueError('Select a Hermes data root, not a project or individual profile')
-        config = plain(root / '.seap')
-        unreal = any(p.suffix.lower() == '.uproject' for p in root.iterdir())
-        print(f"{'Unreal' if unreal else 'Generic'} project: {root}")
-        receipt = plain(config / 'unreal-install.json')
-        action = 'install'
-        if unreal and receipt.is_file():
-            import json
-            from pipeline.config import distribution
-            record = json.loads(receipt.read_text(encoding='utf-8'))
-            if not isinstance(record, dict):
-                raise ValueError('Invalid project receipt')
-            if args.update or record.get('distribution') != distribution():
-                action = 'update'
-        if action == 'update':
-            plan = manage(root, action)
-            stamp = plan['distribution']
-            pending = plan['changed']
-            for name in plan['create']:
-                print('create', name)
-            for name in plan['preserved']:
-                print('keep', name)
-            if pending:
-                print('update .seap/unreal-install.json')
-        elif unreal:
-            plan = manage(root, 'install')
-            stamp = plan['distribution']
-            pending = not (config / 'unreal-install.json').exists()
-            for name in plan['managed']:
-                print('create' if pending else 'installed', name)
-            for name in plan['preserved']:
-                print('keep', name)
-            if pending:
-                print('create .seap/unreal-install.json')
-        else:
-            if (config / 'unreal-install.json').exists():
-                raise ValueError('Existing Unreal installation; check the project descriptor')
-            settings(config, missing_defaults=True)
-            pending = init(root, False)
-        ignore = None if args.no_local_ignore else exclusions(root)
-        if ignore:
-            print('refresh .git/info/exclude (keep .ToMerge visible):', *ignore[2])
-        if args.preview:
-            return
-        if pending or ignore:
-            if not args.apply and input('Install these files? [y/N] ').strip().lower() not in ('y', 'yes'):
-                print('Cancelled. No files written.')
-                return
-            if unreal:
-                if manage(root, action, expect_distribution=stamp) != plan:
-                    raise ValueError('Project changed during preview; run again')
-                manage(root, action, apply=True, expect_distribution=stamp)
-            else:
-                init(root, True, expected=pending)
-        if unreal:
-            manage(root, 'doctor', expect_distribution=stamp)
-        else:
-            settings(config)
-        if ignore:
-            if exclusions(root) != ignore:
-                raise ValueError('Local excludes changed; rerun to finish setup')
-            append_exclusions(ignore)
-        print('Verified project settings. Compare any .ToMerge files manually.')
+        return install_project(root, args)
     except EOFError:
         cli.error('No confirmation received; use --preview or --apply')
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, MergeError) as exc:
         cli.error(str(exc))
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())

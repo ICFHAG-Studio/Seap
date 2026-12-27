@@ -166,10 +166,13 @@ class UpdateSession:
     local bytes or removal ownership. An explicit None there proves prior
     absence. `delete_owned` maps paths to exact SHA-256 of removable bytes;
     nothing in the base ledger grants removal or changes adapter ownership.
+    `initial` authorizes creation at explicitly selected absent paths only
+    when no receipt exists. `refresh` enables an explicit receipt-only update
+    (including migration) even when no tracked text changes.
     """
 
     def __init__(self, root, selection, revision, incoming, *, allowlist, receipt,
-                 legacy=None, delete_owned=None):
+                 legacy=None, delete_owned=None, initial=(), refresh=False):
         root = Path(root)
         if not root.is_absolute() or '..' in root.parts or root == root.parent:
             raise UpdateError('Use an absolute, non-root target directory')
@@ -185,6 +188,10 @@ class UpdateSession:
         self.allowed = frozenset(allowed)
         self.receipt = receipt
         self.incoming = self._sources(incoming)
+        self.initial = frozenset(initial)
+        if not self.initial <= self.incoming.keys() or any(self.incoming[n] is None for n in self.initial):
+            raise UpdateError('Invalid initial creation paths')
+        self.refresh = refresh
         self.owned = dict(delete_owned or {})
         if not self.owned.keys() <= self.allowed or any(
                 not isinstance(value, str) or not re.fullmatch('[0-9a-f]{64}', value)
@@ -312,12 +319,45 @@ class UpdateSession:
             raise UpdateError('Base state does not match the receipt')
         return self._sources({name: _unpack(item) for name, item in value['bases'].items()})
 
+    def inputs(self):
+        """Read only the adapter allowlist and receipt through the path checks."""
+        return {name: self._data(name) for name in sorted(self.allowed | {self.receipt})}
+
+    def interrupted(self):
+        return self._locate(JOURNAL)[1] is not None
+
+    @contextmanager
+    def exclusive(self):
+        """Serialize other adapter mutations, such as removal, with this engine."""
+        with self._lock():
+            if self.interrupted() or self._read_pending() is not None:
+                raise UpdateError('Finish or recover the pending update first')
+            yield
+
+    def forget_bases(self):
+        """Retire a validated ledger during uninstall, under exclusive()."""
+        raw = self._data(BASES)
+        if raw is not None:
+            self._ledger(raw, self._data(self.receipt))
+            self._locate(BASES)[0].unlink()
+
+    def verify_bases(self, *, required=False):
+        """Validate the current ledger against the installation receipt."""
+        raw = self._data(BASES)
+        if raw is None and required:
+            raise UpdateError('Missing upstream base ledger; restore it with the matching receipt')
+        self._ledger(raw, self._data(self.receipt))
+
     def _snapshot(self):
         if self._data(JOURNAL) is not None:
             raise UpdateError('Interrupted update: recover first')
         reads = {name: self._read(name) for name in sorted(self.allowed | {self.receipt, BASES})}
         receipt = reads[self.receipt][0]
         bases = self._ledger(reads[BASES][0], receipt)
+        if self.initial:
+            if receipt is not None or any(reads[name][0] is not None for name in self.initial):
+                raise UpdateError('Initial creation drift or existing receipt')
+            bases.update(dict.fromkeys(self.initial))
         if self.legacy is not None and self.legacy[0] == receipt:
             for name, data in self.legacy[1].items():
                 bases.setdefault(name, data)
@@ -334,17 +374,23 @@ class UpdateSession:
         # Bind logical bytes/presence and parents. Rollback can restore exact
         # bytes into a new inode; only individual writes bind the file inode.
         seal = _hash(_json([self.target, self.selection, self.revision, self.receipt,
-                           {name: (None if name == BASES and data is None else [snap[0], *snap[2:]])
+                           self.refresh, sorted(self.initial),
+                           {name: (None if data is None and (name == BASES or self.initial or self.refresh and receipt is None)
+                                   else [snap[0], *snap[2:]])
                             for name, (data, snap) in reads.items()},
                            {name: _hash(data) for name, data in bases.items()},
                            {name: _hash(data) for name, data in self.incoming.items()}, self.owned]))
         return Plan(seal, MappingProxyType(entries)), reads, bases
 
-    def preview(self):
+    def preview(self, *, expected_inputs=None):
         """Inspect changes without creating locks, state, files or Git scratch."""
         self._read_pending()
         self._locate(LOCK)
-        return self._snapshot()[0]
+        plan, reads, _ = self._snapshot()
+        if expected_inputs is not None and expected_inputs != {
+                name: data for name, (data, _) in reads.items() if name != BASES}:
+            raise UpdateError('Preview inputs changed; inspect again')
+        return plan
 
     def _inspect(self, seal):
         plan, reads, bases = self._snapshot()
@@ -509,7 +555,7 @@ class UpdateSession:
         self._locate(LOCK)
         checked, reads, bases = self._inspect(plan.seal)
         # A provable no-op neither creates a lock nor calls adapter code.
-        if all(entry.status in (Status.NO_OP, Status.KEEP_LOCAL) for entry in checked.entries.values()):
+        if not self.refresh and all(entry.status in (Status.NO_OP, Status.KEEP_LOCAL) for entry in checked.entries.values()):
             _, _, accepted = self._materialize(checked, reads, bases)
             if accepted == self._ledger(reads[BASES][0], reads[self.receipt][0]):
                 return Result('noop')
@@ -551,14 +597,14 @@ class UpdateSession:
         changed = {n: b for n, b in files.items() if b != reads[n][0]}
         old_receipt = reads[self.receipt][0]
         old_ledger = reads[BASES][0]
-        if token is None and not changed and accepted == self._ledger(old_ledger, old_receipt):
+        if not self.refresh and token is None and not changed and accepted == self._ledger(old_ledger, old_receipt):
             return Result('noop')
         receipt = prepare_receipt(MappingProxyType(files))
         if not isinstance(receipt, bytes):
             raise UpdateError('Adapter must return receipt bytes')
         self._inspect(seal)
         recheck()
-        if accepted or old_ledger is not None:
+        if accepted or old_ledger is not None or self.refresh:
             ledger = self._make_record(receipt=self.receipt, receipt_hash=_hash(receipt),
                                        bases={n: _pack(b) for n, b in accepted.items()})
             if ledger != old_ledger:
@@ -569,6 +615,18 @@ class UpdateSession:
             return Result('noop')
         # Even identical receipt bytes need a new inode as the commit point.
         changed[self.receipt] = receipt
+        if old_receipt is None and self.refresh:
+            # Initial provisioning is explicit, never an update repair. Empty
+            # parent directories can remain after an interrupted first install.
+            for name in sorted(self.initial):
+                if '/' in name:
+                    self._mkdir(name.rsplit('/', 1)[0])
+            for name in changed:
+                if reads[name][0] is None:
+                    current = self._read(name)
+                    if current[0] is not None:
+                        raise UpdateError(f'Initial creation drift: {name}')
+                    reads[name] = current
         self._commit(reads, changed, token)
         return Result('applied')
 
