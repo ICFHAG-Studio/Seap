@@ -7,11 +7,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULTS = ROOT / 'pipeline/defaults'
+SETTINGS_FILES = ('features.toml', 'seap.toml')
 
 
 def settings(root=DEFAULTS, *, missing_defaults=False):
     values = {}
-    for filename in ('features.toml', 'seap.toml'):
+    for filename in SETTINGS_FILES:
         spec = tomllib.loads((DEFAULTS / filename).read_text(encoding='utf-8'))
         source = plain(root / filename)
         if missing_defaults and not source.exists():
@@ -41,6 +42,17 @@ def settings(root=DEFAULTS, *, missing_defaults=False):
     return values
 
 
+def preview_settings(root):
+    # Even a broken or redirected settings entry requires validating the project pair.
+    for filename in SETTINGS_FILES:
+        try:
+            (root / filename).lstat()
+        except FileNotFoundError:
+            continue
+        return settings(root)
+    return settings()
+
+
 def digest(blob):
     return hashlib.sha256(blob).hexdigest()
 
@@ -59,7 +71,11 @@ def distribution(expected=None):
 
 
 def plain(path):
-    if path.is_symlink() or (path.exists() and getattr(path.lstat(), 'st_file_attributes', 0)
-                             & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return path
+    if (stat.S_ISLNK(info.st_mode)
+            or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
         raise ValueError(f'Redirected path: {path}')
     return path

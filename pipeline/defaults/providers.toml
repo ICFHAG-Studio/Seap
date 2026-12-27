@@ -1,0 +1,5 @@
+[providers]
+task_management = "seap"
+delegation = "seap"
+workspace = "seap"
+verification = "seap"

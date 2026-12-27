@@ -6,6 +6,7 @@ from pathlib import Path
 
 from . import __version__
 from .config import ROOT, digest, distribution, plain, settings
+from .flow import LOCAL_SCHEMA, validate_registry_schema
 
 BASE_FILES = {
     '.seap/README.md': 'pipeline/defaults/README.md',
@@ -155,10 +156,14 @@ def manage(project, action, apply=False, expect_distribution=None):
         if db.exists():
             try:
                 with closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)) as con:
-                    if con.execute('SELECT 1 FROM claims LIMIT 1').fetchone():
-                        raise ValueError('Stop workers and release active claims first')
-            except sqlite3.Error as exc:
+                    # Validate and inspect the same SQLite snapshot.
+                    con.execute('BEGIN')
+                    validate_registry_schema(con, 'main', LOCAL_SCHEMA)
+                    active = con.execute('SELECT 1 FROM main.claims LIMIT 1').fetchone()
+            except (ValueError, sqlite3.Error) as exc:
                 raise ValueError('Cannot inspect local claims') from exc
+            if active:
+                raise ValueError('Stop workers and release active claims first')
         managed = [k for k in managed if k != '.seap/.gitignore']
     plan = dict(target='Unreal project only', project=str(project), action=action,
                 version=__version__, distribution=stamp, customized=changed, engine=descriptor.get('EngineAssociation'),

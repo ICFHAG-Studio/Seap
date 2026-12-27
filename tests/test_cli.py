@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -23,6 +24,12 @@ class Cli(unittest.TestCase):
         self.assertFalse((self.project / '.seap').exists())
         self.call('init', '--apply')
         config = self.project / '.seap/features.toml'
+        self.assertEqual(tomllib.loads(config.read_text())['features'], {
+            'parallel_writes': True,
+            'build_batching': True,
+            'editor_integration': False,
+            'workflow_review': False,
+        })
         config.write_text('custom')
         self.call('init', '--apply')
         self.assertEqual(config.read_text(), 'custom')
@@ -57,8 +64,9 @@ class Cli(unittest.TestCase):
 
     def test_compass_claim(self):
         self.call('init', '--apply')
-        flags = self.project / '.seap/features.toml'
-        flags.write_bytes(flags.read_bytes().replace(b'parallel_writes = false', b'parallel_writes = true'))
+        settings = self.project / '.seap/seap.toml'
+        settings.write_bytes(settings.read_bytes().replace(b'max_worktrees = 2', b'max_worktrees = 1'))
+        self.assertEqual(tomllib.loads(settings.read_text())['workspace']['max_worktrees'], 1)
         # Make this project its own worktree root even when TEMP is inside another repo.
         git = ['git', '-C', self.project]
         subprocess.run([*git, 'init', '-q'], check=True)
@@ -69,8 +77,11 @@ class Cli(unittest.TestCase):
         receipt = json.loads(self.call('claim', 'task1', '--domains', 'Record import', '--paths', 'src/Input'))
         self.assertEqual(receipt['base'], head)
         self.assertIn('import', receipt['tags'])
+        # max_worktrees governs checkout planning, not claims in this checkout.
+        export = json.loads(self.call('claim', 'export', '--domains', 'Record export', '--paths', 'src/Export'))
         validation = ('claim', 'task2', '--domains', 'Import validation', '--paths', 'src/Validation')
         self.assertIn('WAIT: held by task1', self.call(*validation, code=2))
+        self.call('release', 'export', '--run', export['run'])
         self.call('release', 'task1', '--run', receipt['run'])
         run = json.loads(self.call(*validation))['run']
         self.call('release', 'task2', '--run', run)
