@@ -47,6 +47,16 @@ SHARED_SCHEMA = {
 }
 
 
+def validate_registry_schema(con, schema, tables):
+    """Inspect an existing registry without initializing or repairing it."""
+    for table, (_, expected) in tables.items():
+        kind = con.execute(f'SELECT type FROM {schema}.sqlite_master WHERE name=?', (table,)).fetchone()
+        columns = con.execute(f'PRAGMA {schema}.table_xinfo({table})').fetchall()
+        if kind != ('table',) or tuple((name, datatype.upper(), required, pk)
+                                      for _, name, datatype, required, _, pk, _ in columns) != expected:
+            raise ValueError(f'Invalid claim registry schema: {schema}.{table}')
+
+
 def prepare_registry(con, schema, path, tables):
     # SQLite may allocate page one in memory at BEGIN. Check the file under the
     # write lock so concurrent first use cannot race schema creation.
@@ -54,12 +64,7 @@ def prepare_registry(con, schema, path, tables):
         for table, (definition, _) in tables.items():
             con.execute(f'CREATE TABLE {schema}.{table} ({definition})')
     else:
-        for table, (_, expected) in tables.items():
-            kind = con.execute(f'SELECT type FROM {schema}.sqlite_master WHERE name=?', (table,)).fetchone()
-            columns = con.execute(f'PRAGMA {schema}.table_xinfo({table})').fetchall()
-            if kind != ('table',) or tuple((name, datatype.upper(), required, pk)
-                                           for _, name, datatype, required, _, pk, _ in columns) != expected:
-                raise ValueError(f'Invalid claim registry schema: {schema}.{table}')
+        validate_registry_schema(con, schema, tables)
 
 
 def reserve(db, owner, tags, paths, resources, limit, *, base=None, run=None, shared=None, isolated=None,

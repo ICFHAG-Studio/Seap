@@ -27,7 +27,8 @@ class Lifecycle(unittest.TestCase):
         flags = config / 'features.toml'
         flags.write_bytes(flags.read_bytes().replace(b'build_batching = true', b'build_batching = false'))
         project.manage(self.root, 'doctor')
-        project.manage(self.root, 'uninstall', True)
+        self.assertFalse(project.manage(self.root, 'uninstall')['changed'])
+        self.assertTrue(project.manage(self.root, 'uninstall', True)['changed'])
         self.assertTrue(flags.is_file())
         self.assertTrue((config / '.gitignore').is_file())
 
@@ -37,9 +38,12 @@ class Lifecycle(unittest.TestCase):
 
         before = snapshot()
         for apply in (False, True):
-            with self.assertRaisesRegex(ValueError, reason):
-                project.manage(self.root, 'uninstall', apply)
-            self.assertEqual(snapshot(), before)
+            with self.subTest(apply=apply):
+                try:
+                    with self.assertRaisesRegex(ValueError, reason):
+                        project.manage(self.root, 'uninstall', apply)
+                finally:
+                    self.assertEqual(snapshot(), before)
 
     def test_uninstall_refuses_uninspectable_claims(self):
         (self.root / 'Game.uproject').write_text('{}')
@@ -53,6 +57,16 @@ class Lifecycle(unittest.TestCase):
         db.unlink()
         with closing(sqlite3.connect(db)) as con:
             con.execute('CREATE TABLE unrelated (id INTEGER)')
+        self.assert_uninstall_blocked('Cannot inspect local claims')
+
+    def test_uninstall_refuses_claims_without_payload(self):
+        (self.root / 'Game.uproject').write_text('{}')
+        project.manage(self.root, 'install', True)
+        db = self.root / '.seap/state/claims.db'
+        db.parent.mkdir()
+        with closing(sqlite3.connect(db)) as con:
+            con.execute('CREATE TABLE claims (owner TEXT PRIMARY KEY)')
+            self.assertEqual(con.execute('PRAGMA integrity_check').fetchall(), [('ok',)])
         self.assert_uninstall_blocked('Cannot inspect local claims')
 
     def test_select_reconnect(self):
