@@ -1,8 +1,30 @@
 # Project workflow
 
+## Before starting a group
+
+1. List the registered worktrees. Confirm the assigned Git root, branch and owner for every participating checkout, including the candidate checkout if separate. Verify the settings in **each** root before claiming work or forming a group: ignored, untracked `.seap/` files do not follow a branch into a linked worktree. The primary checkout's settings do not apply to other roots.
+2. Get the approved `seap.toml` and `features.toml` for each root from the project owner or a project-controlled source. Check language, workspace limits, batch limits and feature switches against policy. `init` seeds toolkit defaults, not project policy; do not use it to replicate an approved configuration.
+3. Where local settings are missing, with the owner's approval and writers paused, create only the missing TOML files from the approved pair using a copy method that fails if a destination exists. Use a real `.seap` directory, not a symlink or junction. Compare existing files without changing them; stop on a mismatch or unexpected path and ask the owner to reconcile it. Do not copy the whole `.seap` directory, installer receipts, `.seap/state/`, claim databases or shared resource state. If the project tracks its settings, verify the checked-out files instead. Check that intended local files stay ignored; do not stage them.
+
+**Read-only preflight example.** From the SEAP checkout in a POSIX shell, set `ROOT` to the absolute path of a participating Git root and `APPROVED` to the absolute directory containing its approved TOML pair. Run for every root. Check the printed root and branch against the assignment and the registered worktree list before proceeding.
+
+```sh
+(
+  set -e
+  git -C "$ROOT" worktree list --porcelain
+  git -C "$ROOT" rev-parse --show-toplevel
+  git -C "$ROOT" branch --show-current
+  cmp "$APPROVED/seap.toml" "$ROOT/.seap/seap.toml"
+  cmp "$APPROVED/features.toml" "$ROOT/.seap/features.toml"
+  python -B -m pipeline --project "$ROOT" batch --tasks a b --ready a b
+)
+```
+
+The comparisons require exact bytes. The synthetic two-task snapshot should return `{"status": "FREEZE", "pending": []}` if batching is enabled and the capacity is at least two. If policy forbids grouping, do not enable it to pass this probe. A missing or different file, invalid settings or unexpected result blocks preflight until resolved. `FREEZE` here neither attests to readiness nor checks routing, live ownership or resource availability. Check those separately against the project policy and [task map](#one-map-two-tasks).
+
 ## Project settings
 
-Run commands from the SEAP checkout. Replace `PATH` with the target project's absolute root. Use the Git root for coordination and verification, not a nested component. [Initialize the project](install.md#initialize-the-project) once. Existing files are preserved.
+Run commands from the SEAP checkout. Replace `PATH` with the target project's absolute root. Use the Git root for coordination and verification, not a nested component. For initial project setup, see [installation](install.md#initialize-the-project). Existing files are preserved.
 
 ```text
 project/
@@ -36,7 +58,7 @@ python -m pipeline --project PATH release task1 --run RUN_ID
 
 Use the returned `run` for both commands. Set repository-relative `Paths`, `Depends` (other domain names) and `Resources` (lowercase identifiers) in the task map. Replace example mappings before claiming work. Dependencies add tags, required reading and resources, not write access. Name each writable domain explicitly. Keep one Git owner. `audit` compares the recorded Git base with staged, working and untracked nonignored files across the root. It cannot attribute changes to workers. Review unexpected changes and missing outputs before handoff. A non-Git directory has no audit. Release is an explicit cleanup action, not approval. Preserve the run ID and checkout across interruptions.
 
-Claims are cooperative. In Git, the common `seap-resources.db` enforces resource and task limits. Standard claims also share path and tag conflicts across trees. For isolated board writers, run `claim TASK --isolated` with the usual domain and path arguments from each named linked worktree. A primary or detached checkout is not eligible. Two isolated claims may overlap paths and tags on different branches, never the same worktree, owner or exclusive slot. Use consistent names for build and runtime. Each isolated claim counts against `max_parallel_tasks`; ordinary claims retain the single-writer cap when `parallel_writes` is off. The lowest active limit wins. Do not mix modes on one writing chain. Each tree needs its own settings and `.seap/state/claims.db` receipts for audit and release.
+Both claim modes are cooperative reservations, not permission or enforcement against out-of-band writes. In Git, the common `seap-resources.db` enforces resource and task limits. Standard claims also share path and tag conflicts across trees. For isolated writers, pass `--isolated` to `claim` with the usual domain and path arguments, targeting each assigned named linked worktree. A primary or detached checkout is not eligible. Two isolated claims may overlap paths and tags on different branches; review that overlap when assembling the candidate. They must not share a worktree, owner or exclusive slot. Use consistent names for build and runtime. Each isolated claim counts against `max_parallel_tasks`; ordinary claims retain the single-writer cap when `parallel_writes` is off. The lowest active limit wins. Do not mix modes on one writing chain. Each tree uses its own settings, and `claim` creates local `.seap/state/claims.db` receipts for audit and release in the original root.
 
 **Before upgrading:** Before enabling this version, stop all writers and pause new claims in the main checkout and every linked worktree. Use the old version and each original checkout and run ID to release all active claims, including ones with no named resources. Confirm there are no active local claims or shared resource slots, then switch every checkout to the new version before resuming. Do not mix versions or delete claim databases to migrate or resolve contention. Use the same canonical names and stop all writers before uninstall. Stop before scope expansion. Keep build outputs and runtime instances separate. Independent clones and machine-wide resources need external coordination. Do not enable parallel writes without project policy approval.
 
@@ -48,6 +70,8 @@ For a new writing card, `workspace ordinary` recommends an isolated worktree, ne
 
 **From working changes to a candidate.** Suppose cards A and B share a contract. Each author reports readiness on their own card. The coordinator waits for both, stops writers, compares the declared group with the staged, unstaged and untracked inventory, and excludes unrelated WIP. An unstaged review gives feedback, not formal approval. Only the designated Git owner, with explicit project authority, snapshots the selected changes and checks the actual post-hook commit and tree against the intended tree. Without that authority stop here and name the owner; never silently stage someone else's work. On the frozen pair review A, B and their interaction from the base; only then build once for the compatible target. QA checks A, B and their interaction on that artifact. A replacement pair returns to review, even if one task already passed alone.
 
+**Group handoff.** Record one frozen commit/tree pair for the group; SEAP does not require one commit per task. Keep each task's scope, readiness and checks traceable to that same pair. In the [handoff](handoff.md), record the base, group members, pair, per-task and interaction evidence, missing checks and next owner. Review and any required QA use the same pair; landing remains a separate, authorized action after the gates.
+
 ## Check the evidence
 
 1. Adapt the [plan](examples/plan.json) outside the checkout. Record the full commit and tree, runtime identifier (`engine`), build `target`, checks per task and distinct interaction checks. If your tree contains an integration-specific project descriptor, check the [adapter requirements](install.md#optional-integrations) first. Additional identity fields may be mandatory. For documentation-only changes, use independent review instead of the code gate.
@@ -58,3 +82,7 @@ For a new writing card, `workspace ordinary` recommends an isolated worktree, ne
 In the example, `Import` and `Export` both pass, but `ImportThenExport` is missing. The outcome is **NOT RUN**, not **PASS**. Observed failures yield **FAIL** and mismatched prerequisites yield **BLOCKED**. Invalid inputs or a dirty checkout are command errors. Only complete, consistent passing evidence returns zero.
 
 The verifier checks consistency. It cannot authenticate reviewers, observe execution or prevent concurrent writes. Never merge on the exit code alone.
+
+## Preserve a reusable lesson
+
+Keep project settings, receipts, reports and session history in their approved local locations. Extract only a verified, project-neutral rule and why it matters, backed by a synthetic example if useful. Remove private paths, names, task IDs, logs and project data. With separate approval to share, submit the sanitized lesson as a reviewed change to the owning SEAP guide, skill source or regression test; do not edit installed skills as a way to publish it. The optional [local workflow review](../pipeline/defaults/README.md#featurestoml) is off by default and advisory. Neither local review nor permission to learn locally authorizes automatic edits, upload or sharing.
