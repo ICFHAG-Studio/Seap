@@ -7,7 +7,8 @@ Start with the question you need answered. The [repository instructions](../AGEN
 - Which flags and limits should I change? [Project settings](../pipeline/defaults/README.md).
 - Where will an installer write? [Installation, inspection and removal](install.md).
 - How do I reserve work, review a candidate or verify evidence? [Workflow](workflow.md) and [handoff](handoff.md).
-- Which inputs do those checks expect? [Task compass](examples/task-compass.md), [verification plan](examples/plan.json) and [incomplete report](examples/report.json).
+- How do I work on SEAP itself? [Self-hosting guide](self-hosting.md) and [SEAP's own task compass](task-compass.md).
+- Which inputs do those checks expect? [Example task compass](examples/task-compass.md), [verification plan](examples/plan.json) and [incomplete report](examples/report.json).
 - Which roles receive a procedure? [Hermes catalog](../integrations/hermes/catalog.toml). See the [integration guides](install.md#optional-integrations) for compatibility and rollback.
 - How do I guide agents in a project? Adapt the [project template](examples/AGENTS.md.example) manually. Preserve existing instructions and replace sample paths with the project's own routes.
 - Is a candidate ready for a hands-on trial? [Manual test checklist](manual-test.md).

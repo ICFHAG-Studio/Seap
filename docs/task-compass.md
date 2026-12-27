@@ -2,7 +2,7 @@
 
 Read the [repository instructions](../AGENTS.md) and [contribution checks](../CONTRIBUTING.md), then the required reading for each selected domain. Claim only the paths the task needs. Dependencies add coordination constraints, not permission to edit their paths. Tests and installer probes use disposable destinations; reserve any actual shared resource explicitly under its canonical project name.
 
-Develop SEAP in manually coordinated chats. Do not create a separate Kanban board or track SEAP work as Sunrise tasks. On toolkits that support provider selection, this project's override keeps task management, workspace and verification with SEAP. Delegation may use the native Hermes provider only when `--harness hermes` is explicitly selected on a supporting toolkit; that selection does not change task management. Toolkit revision `b09c8de` does not read the provider override.
+Develop SEAP in manually coordinated chats. Do not create a separate Kanban board or use another project's board. On toolkits that support provider selection, this project's override keeps task management, workspace and verification with SEAP. Delegation may use the native Hermes provider only when `--harness hermes` is explicitly selected on a supporting toolkit; that selection does not change task management. Toolkit revision `b09c8de` does not read the provider override.
 
 The worktree limit applies to new allocations, not cleanup of existing trees. Use the approved toolkit revision from a separate read-only checkout.
 
