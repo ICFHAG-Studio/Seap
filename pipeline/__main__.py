@@ -10,7 +10,13 @@ from pathlib import Path
 
 from .compass import parse
 from .flow import release, reserve, assess, load, scenarios, valid_id, workspace
-from .config import ROOT, plain, settings
+from .config import DEFAULTS, ROOT, plain, settings
+from .providers import AREAS, HARNESSES, checked_project, describe, resolve
+
+
+# Batch evaluates supplied events; it neither reserves a workspace nor dispatches work.
+PROVIDER_AREA = {'workspace': 'workspace', 'claim': 'workspace', 'pin': 'verification',
+                 'verify': 'verification', 'review-workflow': 'verification', 'ue-build': 'verification'}
 
 
 def init(project, apply, *, expected=None):
@@ -55,17 +61,38 @@ def init(project, apply, *, expected=None):
 
 
 def execute(args):
-    project = args.project.resolve(strict=True)
+    area = PROVIDER_AREA.get(args.action)
+    uses_providers = area is not None or args.action in ('providers', 'batch')
+    project = checked_project(args.project) if uses_providers else args.project.resolve(strict=True)
     if not project.is_dir():
         raise ValueError(f'Not a directory: {project}')
     config = plain(project / '.seap')
     if args.action == 'init':
         init(project, args.apply)
         return 0
-    from .config import DEFAULTS
-    preview = args.action == 'actor' or (args.action in ('workspace', 'ue-build') and not config.exists())
-    cfg = settings(DEFAULTS if preview else config)
-    limits = cfg['workspace']
+    if uses_providers:
+        local_harness = getattr(args, 'provider_harness', None)
+        if args.harness and local_harness and args.harness != local_harness:
+            raise ValueError('Conflicting CLI harnesses')
+        harness = local_harness or args.harness
+        snapshot, sources = resolve(project, harness)
+        effective = describe(snapshot, sources)
+        if args.action == 'providers':
+            print(json.dumps(effective, sort_keys=True))
+            return int(args.check is not None and effective['providers'][args.check]['status'] == 'BLOCKED')
+        if area is not None and effective['providers'][area]['status'] == 'BLOCKED':
+            blocked = effective['providers'][area]
+            if args.action == 'review-workflow':
+                print(json.dumps(dict(advisory_only=True, observation='BLOCKED',
+                                      reason='Native verification is not confirmed.', suggestion=blocked['action'])))
+            else:
+                print(json.dumps(dict(area=area, **blocked)))
+            return 1
+    # Existing receipts are recoverable even when provider or project policy is invalid.
+    if args.action not in ('release', 'audit'):
+        preview = args.action == 'actor' or (args.action in ('workspace', 'ue-build') and not config.exists())
+        cfg = settings(DEFAULTS if preview else config)
+        limits = cfg['workspace']
     if args.action == 'review-workflow':
         if not cfg['features']['workflow_review']:
             raise ValueError('Enable workflow_review in project features.toml to analyze a report')
@@ -73,7 +100,12 @@ def execute(args):
             raise ValueError('Expected a 64-character lowercase fingerprint')
         plan, report = load(args.plan), load(args.report)
         scenarios(plan)
-        status, reason = assess(plan, report, expected=args.approved_pin)
+        if args.approved_pin is not None:
+            status, reason = check_evidence(project, plan, args, cfg, snapshot, harness, report=report)
+        else:
+            status, reason = assess(plan, report)
+            if status == 'PASS':
+                status, reason = 'BLOCKED', 'An independently recorded pin is required to interpret passing evidence.'
         suggestion = {
             'BLOCKED': 'Resolve approval, identity or evidence gaps before interpreting the results.',
             'NOT RUN': 'Add the missing check to the handoff and require its result before closure.',
@@ -132,25 +164,17 @@ def execute(args):
     if args.action in ('pin', 'verify'):
         plan = load(args.plan)
         scenarios(plan)
-        from .candidate import check, stamp
-        from .ue_identity import check_candidate
-        check(project, plan)
-        check_candidate(project, plan)
-        size = len(plan['tasks'])
-        if size > cfg['build']['max_batch_tasks'] or (size > 1 and not cfg['features']['build_batching']):
-            raise ValueError('Group not allowed by project settings')
-        fingerprint = stamp(project, plan)
         if args.action == 'pin':
+            fingerprint = candidate_fingerprint(project, plan, cfg, snapshot)
+            if resolve(project, harness)[0] != snapshot:
+                raise ValueError('Provider configuration changed during pinning; retry after settings stabilize')
+            if settings(config) != cfg:
+                raise ValueError('Project settings changed during pinning; retry after settings stabilize')
             print(fingerprint)
             return 0
         if not valid_id(args.approved_pin, 64):
             raise ValueError('Expected an independently recorded approved fingerprint (64 lowercase hex digits)')
-        if fingerprint != args.approved_pin:
-            status, reason = 'BLOCKED', 'Plan, settings or toolkit changed since the approved fingerprint'
-        else:
-            status, reason = assess(plan, load(args.report), expected=args.approved_pin)
-        check_candidate(project, plan)
-        check(project, plan)
+        status, reason = check_evidence(project, plan, args, cfg, snapshot, harness)
         print(json.dumps(dict(status=status, reason=reason)))
         return int(status != 'PASS')
     if args.action == 'ue-build':
@@ -226,11 +250,43 @@ def execute(args):
     return 0
 
 
+def candidate_fingerprint(project, plan, cfg, snapshot):
+    from .candidate import check, stamp
+    from .ue_identity import check_candidate
+    check(project, plan)
+    check_candidate(project, plan)
+    size = len(plan['tasks'])
+    if size > cfg['build']['max_batch_tasks'] or (size > 1 and not cfg['features']['build_batching']):
+        raise ValueError('Group not allowed by project settings')
+    return stamp(project, plan, providers=snapshot, config=cfg)
+
+
+def check_evidence(project, plan, args, cfg, snapshot, harness, *, report=None):
+    from .candidate import check
+    from .ue_identity import check_candidate
+    fingerprint = candidate_fingerprint(project, plan, cfg, snapshot)
+    if fingerprint != args.approved_pin:
+        result = 'BLOCKED', 'Plan, settings or toolkit changed since the approved fingerprint'
+    else:
+        result = assess(plan, load(args.report) if report is None else report, expected=args.approved_pin)
+    check_candidate(project, plan)
+    check(project, plan)
+    if resolve(project, harness)[0] != snapshot:
+        return 'BLOCKED', 'Provider configuration changed during verification; repeat pin and verification'
+    if settings(plain(project / '.seap')) != cfg:
+        return 'BLOCKED', 'Project settings changed during verification; repeat pin and verification'
+    return result
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--project', type=Path, required=True)
+    cli.add_argument('--harness', choices=HARNESSES)
     commands = cli.add_subparsers(dest='action', required=True)
     commands.add_parser('init').add_argument('--apply', action='store_true')
+    providers = commands.add_parser('providers', help='Report effective workflow providers without probing the host')
+    providers.add_argument('--harness', dest='provider_harness', choices=HARNESSES)
+    providers.add_argument('--check', choices=AREAS, help='Exit nonzero if the selected provider is blocked')
     batch = commands.add_parser('batch')
     batch.add_argument('--tasks', nargs='+', required=True)
     batch.add_argument('--ready', nargs='*', default=[])
@@ -259,7 +315,7 @@ def main():
     review = commands.add_parser('review-workflow', help='Suggest a process improvement from one report, not approval')
     review.add_argument('--plan', type=Path, required=True)
     review.add_argument('--report', type=Path, required=True)
-    review.add_argument('--approved-pin', help='Recorded pin for real reports; omit for plan-only examples')
+    review.add_argument('--approved-pin', help='Recorded candidate pin; without it, passing evidence is blocked')
     verify = commands.add_parser('verify')
     verify.add_argument('--plan', required=True, type=Path)
     verify.add_argument('--report', required=True, type=Path)

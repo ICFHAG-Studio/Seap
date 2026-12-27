@@ -4,10 +4,15 @@ import subprocess
 
 from .flow import path_key, pin
 from .config import distribution, settings
+from .providers import resolve
 
 
-def stamp(root, plan):
-    return pin(dict(plan=plan, toolkit=distribution(), settings=settings(root / '.seap')))
+def stamp(root, plan, *, providers=None, config=None):
+    if providers is None:
+        providers, _ = resolve(root)
+    if config is None:
+        config = settings(root / '.seap')
+    return pin(dict(plan=plan, toolkit=distribution(), settings=config, providers=providers))
 
 
 def git(root, *args):

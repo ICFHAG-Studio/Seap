@@ -1,0 +1,208 @@
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
+
+from pipeline import __main__ as cli
+from pipeline.config import distribution, settings
+from pipeline.flow import pin
+
+
+class Providers(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.project = Path(tmp.name) / 'project'
+        self.project.mkdir()
+        self.override = self.project / '.seap/providers.toml'
+
+    def call(self, *args, code=0, global_args=(), project=None):
+        result = subprocess.run([sys.executable, '-B', '-m', 'pipeline', '--project',
+                                 str(project or self.project), *global_args, *args],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        return result.stderr if code == 2 else result.stdout
+
+    def config(self, text):
+        self.override.parent.mkdir(exist_ok=True)
+        self.override.write_text(text, encoding='utf-8')
+
+    def git(self, *args):
+        return subprocess.check_output(['git', '-C', str(self.project), '-c', 'user.name=Fixture',
+                                        '-c', 'user.email=fixture@example.org', *args], text=True).strip()
+
+    def init_git(self):
+        self.assertFalse(self.override.exists())
+        self.git('init', '-q')
+        self.git('config', 'core.autocrlf', 'false')
+        with (self.project / '.git/info/exclude').open('a', encoding='utf-8') as exclude:
+            exclude.write('\n/.seap/providers.toml\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'fixture')
+
+    def test_read_only_defaults_and_precedence(self):
+        with patch('subprocess.run', side_effect=AssertionError('No discovery processes')), \
+                patch.object(sys, 'argv', ['pipeline', '--project', str(self.project), 'providers']), \
+                redirect_stdout(StringIO()):
+            self.assertEqual(cli.main(), 0)
+        result = json.loads(self.call('providers'))
+        self.assertEqual(list(self.project.iterdir()), [])
+        self.assertEqual(result['version'], 1)
+        self.assertIsNone(result['harness'])
+        for item in result['providers'].values():
+            self.assertEqual((item['value'], item['source']), ('seap', 'pipeline/defaults/providers.toml'))
+        self.assertIn('docs/handoff.md', result['providers']['delegation']['action'])
+        result = json.loads(self.call('providers', '--harness', 'hermes', '--check', 'delegation', code=1))
+        self.assertEqual(result['providers']['delegation']['status'], 'BLOCKED')
+        self.assertIn('delegate_task', result['providers']['delegation']['action'])
+        self.config('harness = "hermes"\n[providers]\ndelegation = "seap"\n')
+        result = json.loads(self.call('providers', '--harness', 'hermes', '--check', 'delegation'))
+        self.assertEqual(result, json.loads(self.call('providers', '--check', 'delegation')))
+        areas = result['providers']
+        self.assertEqual(areas['delegation']['source'], '.seap/providers.toml')
+        self.assertEqual(areas['task_management']['source'], 'integrations/hermes/providers.toml')
+        self.assertEqual(areas['task_management']['value'], 'native')
+        self.assertEqual(areas['workspace']['value'], 'seap')
+        self.call('providers', '--check', 'task_management', code=1)
+
+    def test_invalid_config_and_paths(self):
+        for text in ('harness = "unknown"', 'harness = "../hermes"', 'harness = true',
+                     'path = "../outside"', 'providers = []', '[providers]\nother = "seap"',
+                     '[providers]\nworkspace = 1', '[providers]\nworkspace = "auto"',
+                     '[providers]\nverification = "disabled"', '[providers]\ndelegation = "../native"',
+                     '[providers', '[providers]\nworkspace = "seap"\nworkspace = "native"'):
+            with self.subTest(text=text):
+                self.config(text)
+                self.call('providers', code=2)
+        self.call('providers', '--harness', '../hermes', code=2)
+        self.call('providers', '--check', 'other', code=2)
+        self.config('harness = "hermes"\n')
+        self.call('providers', '--harness', 'other', code=2)
+        self.override.unlink()
+        self.override.mkdir()
+        self.call('providers', code=2)
+        self.override.rmdir()
+        self.override.parent.rmdir()
+        self.override.parent.write_text('not a directory')
+        self.call('providers', code=2)
+
+    def test_redirects_are_not_read(self):
+        outside = self.project.parent / 'outside'
+        outside.mkdir()
+        (outside / 'providers.toml').write_text('[providers]\nworkspace = "seap"')
+        self.override.parent.mkdir()
+        try:
+            self.override.symlink_to(outside / 'providers.toml')
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f'Symlink unavailable: {exc}')
+        self.assertIn('Redirected path', self.call('providers', code=2))
+        (outside / 'providers.toml').unlink()
+        self.assertIn('Redirected path', self.call('providers', code=2))
+        self.override.unlink()
+        self.override.parent.rmdir()
+        self.override.parent.symlink_to(outside, target_is_directory=True)
+        self.assertIn('Redirected path', self.call('providers', code=2))
+        alias = outside / 'project-alias'
+        alias.symlink_to(self.project, target_is_directory=True)
+        self.assertIn('Redirected path', self.call('providers', code=2, project=alias))
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows junctions only')
+    def test_junction_is_not_read(self):
+        outside = self.project.parent / 'outside'
+        outside.mkdir()
+        (outside / 'providers.toml').write_text('[providers]\nworkspace = "seap"')
+        subprocess.run(['cmd.exe', '/d', '/c', 'mklink', '/J', str(self.override.parent), str(outside)],
+                       check=True, capture_output=True)
+        self.assertIn('Redirected path', self.call('providers', code=2))
+
+    def test_workspace_gate_and_claim_recovery(self):
+        self.call('init', '--apply')
+        self.init_git()
+        claim = ('claim', 'writer', '--domains', 'Record import', '--paths', 'src/Input', '--resources', 'build')
+        workspace = ('workspace', 'read', '--active', '0')
+        self.assertIn('decision', json.loads(self.call(*workspace)))
+        self.config('[providers]\nworkspace = "native"\n')
+        self.assertIn('workspace', self.call(*claim, code=1))
+        self.assertIn('workspace', self.call(*workspace, '--volume', 'missing', code=1))
+        self.assertFalse((self.project / '.seap/state').exists())
+        self.assertFalse((self.project / '.git/seap-resources.db').exists())
+        # Batch is only a supplied snapshot, not a workspace operation or host queue.
+        self.assertIn('FREEZE', self.call('batch', '--tasks', 'a', '--ready', 'a', global_args=('--harness', 'hermes')))
+        self.config('harness = "hermes"\n')
+        run = json.loads(self.call(*claim))['run']
+        self.config('[providers\n')
+        (self.project / '.seap/features.toml').write_text('broken settings')
+        self.assertEqual(json.loads(self.call('audit', 'writer', '--run', run, code=1))['unexpected'],
+                         ['.seap/features.toml'])
+        self.call('release', 'writer', '--run', run)
+        self.call('audit', 'writer', '--run', run, code=2)
+
+    def test_pin_verify_and_review_bind_effective_configuration(self):
+        self.call('init', '--apply')
+        flags = self.project / '.seap/features.toml'
+        flags.write_bytes(flags.read_bytes().replace(b'workflow_review = false', b'workflow_review = true'))
+        self.init_git()
+        plan = self.project.parent / 'plan.json'
+        report = self.project.parent / 'report.json'
+        spec = json.loads(Path('docs/examples/plan.json').read_bytes())
+        spec.update(commit=self.git('rev-parse', 'HEAD'), tree=self.git('rev-parse', 'HEAD^{tree}'))
+        plan.write_text(json.dumps(spec))
+        key = self.call('pin', plan).strip()
+        data = json.loads(Path('docs/examples/report.json').read_bytes())
+        for phase in ('review', 'build', 'qa'):
+            data[phase]['plan'] = key
+        data['results']['ImportThenExport'] = 'PASS'
+        report.write_text(json.dumps(data))
+        evidence = ('--plan', plan, '--report', report, '--approved-pin', key)
+        legacy = pin(dict(plan=spec, toolkit=distribution(), settings=settings(self.override.parent)))
+        self.assertIn('approved fingerprint', self.call('verify', *evidence[:-1], legacy, code=1))
+        for text in ('# same defaults\n[providers]\nworkspace = "seap"\nverification = "seap"\n',
+                     '[providers]\nverification = "seap" # same value\nworkspace = "seap"\n'):
+            self.config(text)
+            self.assertEqual(self.call('pin', plan).strip(), key)
+            self.assertEqual(json.loads(self.call('verify', *evidence))['status'], 'PASS')
+        self.assertEqual(json.loads(self.call('review-workflow', *evidence))['observation'], 'PASS')
+        for phase in ('review', 'build', 'qa'):
+            data[phase]['plan'] = pin(spec)
+        report.write_text(json.dumps(data))
+        self.assertEqual(json.loads(self.call('review-workflow', *evidence[:-2]))['observation'], 'BLOCKED')
+        for phase in ('review', 'build', 'qa'):
+            data[phase]['plan'] = key
+        report.write_text(json.dumps(data))
+        self.config('harness = "hermes"\n')
+        hermes_key = self.call('pin', plan).strip()
+        self.override.unlink()
+        self.assertEqual(self.call('pin', plan, global_args=('--harness', 'hermes')).strip(), hermes_key)
+        for text in ('[providers]\ndelegation = "native"\n',
+                     'harness = "hermes"\n[providers]\ntask_management = "seap"\ndelegation = "seap"\n'):
+            self.config(text)
+            self.assertNotEqual(self.call('pin', plan).strip(), key)
+            result = json.loads(self.call('verify', *evidence, code=1))
+            self.assertEqual(result['status'], 'BLOCKED')
+            self.assertIn('approved fingerprint', result['reason'])
+            self.assertEqual(json.loads(self.call('review-workflow', *evidence))['observation'], 'BLOCKED')
+        self.config('[providers]\nverification = "native"\n')
+        for args in (('pin', 'missing.json'), ('verify', *evidence),
+                     ('ue-build', '--target', 'FixtureEditor')):
+            self.assertEqual(json.loads(self.call(*args, code=1))['status'], 'BLOCKED')
+        blocked = json.loads(self.call('review-workflow', *evidence, code=1))
+        self.assertTrue(blocked['advisory_only'])
+        self.assertEqual(blocked['observation'], 'BLOCKED')
+
+        self.override.unlink()
+        assess = cli.assess
+
+        def change_during_assessment(*args, **kwargs):
+            self.config('[providers]\nverification = "native"\n')
+            return assess(*args, **kwargs)
+
+        argv = ['pipeline', '--project', str(self.project), 'verify', *map(str, evidence)]
+        with patch.object(cli, 'assess', side_effect=change_during_assessment), \
+                patch.object(sys, 'argv', argv), redirect_stdout(StringIO()) as output:
+            self.assertEqual(cli.main(), 1)
+        self.assertIn('changed during verification', json.loads(output.getvalue())['reason'])

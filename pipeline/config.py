@@ -59,7 +59,11 @@ def distribution(expected=None):
 
 
 def plain(path):
-    if path.is_symlink() or (path.exists() and getattr(path.lstat(), 'st_file_attributes', 0)
-                             & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return path
+    if (stat.S_ISLNK(info.st_mode)
+            or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
         raise ValueError(f'Redirected path: {path}')
     return path
