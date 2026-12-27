@@ -69,6 +69,25 @@ class InstallUpdate(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    def test_unreal_doctor_rejects_invalid_unowned_compass(self):
+        (self.project / 'Game.uproject').write_bytes(b'{}')
+        compass = self.project / 'docs/task-compass.md'
+        compass.parent.mkdir()
+        compass.write_bytes((self.toolkit / 'docs/examples/task-compass.md').read_bytes())
+        self.run_install('--apply')
+        self.assertIn('docs/task-compass.md', self.unreal_tool('doctor')['preserved'])
+        compass.write_bytes(b'not a Task Compass')
+        before = self.tree()
+        self.assertIn('Invalid docs/task-compass.md', self.run_install('--preview', code=2))
+        command = [sys.executable, '-B', self.toolkit / 'installers/install_unreal_project.py',
+                   'doctor', '--project', self.project]
+        result = subprocess.run(command, cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn('Invalid docs/task-compass.md', result.stderr)
+        self.assertEqual(self.tree(), before)
+        self.unreal_tool('uninstall', '--apply')
+        self.assertEqual(compass.read_bytes(), b'not a Task Compass')
+
     def test_unreal_conflict_abort_continue_and_uninstall(self):
         (self.project / 'Game.uproject').write_bytes(b'{}')
         source = self.toolkit / 'pipeline/defaults/README.md'

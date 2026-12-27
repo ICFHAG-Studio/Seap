@@ -75,8 +75,9 @@ def _unique(pairs):
 
 def _receipt(raw, allowlist):
     record = json.loads(raw, object_pairs_hook=_unique)
+    required = {'version', 'distribution', 'files'}
     if (not isinstance(record, dict) or set(record) not in (
-            {'version', 'distribution', 'files'}, {'format', 'version', 'distribution', 'files'})
+            required, required | {'format'}, required | {'format', 'pending_excludes'})
             or record['version'] != __version__
             or ('format' in record and (type(record['format']) is not int or record['format'] != 2))
             or not isinstance(record['distribution'], str) or not re.fullmatch('[a-f0-9]{64}', record['distribution'])
@@ -84,7 +85,16 @@ def _receipt(raw, allowlist):
             or any(name not in allowlist or not isinstance(value, str) or not re.fullmatch('[a-f0-9]{64}', value)
                    for name, value in record['files'].items())):
         raise ValueError('Unsupported project receipt; keep the original installer and back up the project')
+    if 'pending_excludes' in record:
+        git_id = record['pending_excludes']
+        if (not isinstance(git_id, list) or len(git_id) != 2
+                or any(type(x) is not int or x < 0 for x in git_id) or git_id[1] == 0):
+            raise ValueError('Invalid pending local exclusions in project receipt')
     return record
+
+
+def _receipt_bytes(record):
+    return (json.dumps(record, sort_keys=True, indent=2) + '\n').encode('utf-8')
 
 
 def _no_claims(project):
@@ -195,7 +205,7 @@ class ProjectUpdate:
         distribution(self.stamp)
         _no_claims(self.root)
 
-    def prepare_receipt(self, files):
+    def prepare_receipt(self, files, *, pending_excludes=None):
         self.check()
         self._validate(files)
         owned = {}
@@ -207,8 +217,30 @@ class ProjectUpdate:
                     or self.record is not None and old is not None
                     and self.record['files'].get(name) == _text_digest(old)):
                 owned[name] = _text_digest(data)
-        return (json.dumps(dict(format=2, version=__version__, distribution=self.stamp, files=owned),
-                           sort_keys=True, indent=2) + '\n').encode('utf-8')
+        record = dict(format=2, version=__version__, distribution=self.stamp, files=owned)
+        if pending_excludes is not None:
+            record['pending_excludes'] = pending_excludes
+        return _receipt_bytes(record)
+
+    def exclusions_completion(self):
+        """Prepare a receipt-only transaction without changing file ownership or bases."""
+        engine = self._engine({}, refresh=True)
+        local = engine.inputs()
+        raw = local[self.receipt]
+        if raw is None:
+            raise ValueError('Project receipt disappeared; preview again')
+        record = _receipt(raw, self.sources)
+        if 'pending_excludes' not in record:
+            raise ValueError('Local exclusions are no longer pending; preview again')
+        engine.verify_bases(required=True)
+        plan = engine.preview(expected_inputs=local)
+
+        def finish(files):
+            self.check()
+            self._validate(files)
+            return _receipt_bytes({k: v for k, v in record.items() if k != 'pending_excludes'})
+
+        return record['pending_excludes'], engine, plan, finish
 
 
 def manage(project, action, apply=False, expect_distribution=None):
@@ -256,6 +288,8 @@ def manage(project, action, apply=False, expect_distribution=None):
         _no_claims(project)
         if (config / 'state').exists():
             managed = [k for k in managed if k != '.seap/.gitignore']
+    elif action == 'doctor' and record.get('format') == 2:
+        ProjectUpdate._validate(local)
     elif raw is not None or any(local[f'.seap/{n}'] is not None for n in ('features.toml', 'seap.toml')):
         settings(config, missing_defaults=raw is None)
     if raw is not None and 'format' not in record and action != 'uninstall':

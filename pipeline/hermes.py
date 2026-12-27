@@ -74,7 +74,8 @@ def _receipt_fields(record, files, selection):
     for key in ('sources', 'hashes', 'restore', 'accepted'):
         values = record.get(key, {} if key == 'accepted' else None)
         if (not isinstance(values, dict) or not values.keys() <= files.keys()
-                or any(not isinstance(h, str) or not _HASH.fullmatch(h) for h in values.values())
+                or any(not (key == 'accepted' and h is None)
+                       and (not isinstance(h, str) or not _HASH.fullmatch(h)) for h in values.values())
                 or (key in ('restore', 'accepted') and any(not _text_path(n) for n in values))):
             raise ValueError(f'Invalid Hermes receipt {key}; retain the original receipt')
     overlays = record.get('overlays')
@@ -160,25 +161,25 @@ class CopyUpdate:
             raise ValueError('Hermes restore copies changed; preview again')
         owned = {n: h for n, h in record['hashes'].items() if n not in self.text}
         accepted = {}
+        prior = record.get('accepted', {})
         for name, final in files.items():
             original = self.before[name]
             old_hash = digest(original) if original is not None else None
-            if final is None:
-                if name in record['restore']:
-                    raise ValueError(f'Missing backed-up profile text: {name}')
-                continue
-            h = digest(final)
-            if (old_hash is not None and old_hash == record['hashes'].get(name)
+            h = digest(final) if final is not None else None
+            status = self.plan.entries[name].status
+            if (h is not None and old_hash is not None and old_hash == record['hashes'].get(name)
                     and h == self.sources[name]):
                 owned[name] = h
-            elif (final != original or self.plan.entries[name].status == Status.NEEDS_MERGE
-                  or old_hash == record.get('accepted', {}).get(name)):
+            elif (final != original or status == Status.NEEDS_MERGE
+                  or (name in record['hashes'] and status == Status.KEEP_LOCAL
+                      and (h is None or self.sources[name] == record['sources'].get(name)))):
+                # Record the retained observation, not permission to remove or restore it.
                 accepted[name] = h
             elif name in record['hashes']:
                 # Keep the prior observation, so doctor still flags unknown edits.
                 accepted[name] = record['hashes'][name]
-            elif name in record.get('accepted', {}):
-                accepted[name] = record['accepted'][name]
+            elif name in prior:
+                accepted[name] = prior[name]
         payload = dict(record, format=2, distribution=self.stamp, sources=self.sources,
                        hashes=owned, accepted=accepted)
         payload.pop('upstream', None)
@@ -321,7 +322,7 @@ def manage(home, action, *, apply=False, roles=None, packs=None, linked=None, co
         present = target.exists()
         if reconnect and not existing and present:
             raise ValueError(f'Existing file; cannot reconnect: {target}')
-        if action != 'install' and not present:
+        if action != 'install' and not present and not (rel in accepted and accepted[rel] is None):
             raise ValueError(f'Missing or modified: {target}')
         if name == 'config.yaml' and present and (rel not in old or stamped_copy or seed_copy
                                                  or 'upstream' in (existing or {})):
@@ -340,7 +341,7 @@ def manage(home, action, *, apply=False, roles=None, packs=None, linked=None, co
             originals[rel] = saved
         if action != 'install':
             if rel in accepted:
-                if current is None or digest(current) != accepted[rel]:
+                if (digest(current) if current is not None else None) != accepted[rel]:
                     raise ValueError(f'Missing or modified: {target}')
             elif not matches and name == 'config.yaml':
                 unverified.append(rel)
@@ -391,6 +392,10 @@ def manage(home, action, *, apply=False, roles=None, packs=None, linked=None, co
         with engine.exclusive() if engine else nullcontext():
             if _read_receipt(home)[0] != raw:
                 raise ValueError('Hermes receipt changed; preview again')
+            for rel, expected in accepted.items():
+                path = _file(home, rel)
+                if (digest(path.read_bytes()) if path.exists() else None) != expected:
+                    raise ValueError(f'Missing or modified: {rel}')
             for rel in remove:
                 if _file(home, rel).read_bytes() != files[rel]:
                     raise ValueError(f'Missing or modified: {rel}')

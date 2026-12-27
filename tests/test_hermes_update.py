@@ -103,6 +103,51 @@ class HermesUpdate(unittest.TestCase):
         self.assertEqual(self.soul.read_bytes(), b'operator result\n')
         self.dedicated('doctor')
 
+    def test_keep_local_tracks_edit_and_absence_across_unrelated_updates(self):
+        for removed in (False, True):
+            with self.subTest(removed=removed):
+                self.home = self.root / f'home-{removed}'
+                self.home.mkdir()
+                self.marker = self.home / '.seap-install.json'
+                self.soul = self.home / SOUL
+                self.soul.parent.mkdir(parents=True)
+                self.soul.write_bytes(b'pre-install original')
+                self.call('--hermes', '--roles', 'reviewer', '--packs', 'core', '--force', '--apply')
+                saved = json.loads(self.marker.read_bytes())['restore'][SOUL]
+                if removed:
+                    self.soul.unlink()
+                else:
+                    self.soul.write_bytes(b'local decision')
+                source = self.toolkit / 'skills/seap-context/SKILL.md'
+                for revision in (1, 2):
+                    source.write_bytes(source.read_bytes() + f'\nRevision {revision}.\n'.encode())
+                    self.assertIn('KEEP_LOCAL ' + SOUL, self.call('--apply'))
+                report = self.dedicated('doctor')
+                self.assertIn(SOUL, report['preserved_text'])
+                self.assertIn(SOUL, report['retained_backups'])
+                receipt = json.loads(self.marker.read_bytes())
+                self.assertNotIn(SOUL, receipt['hashes'])
+                self.assertEqual(receipt['restore'][SOUL], saved)
+                if removed:
+                    self.assertFalse(self.soul.exists())
+                else:
+                    self.assertEqual(self.soul.read_bytes(), b'local decision')
+                self.soul.write_bytes(b'new drift')
+                before = self.snapshot()
+                self.assertIn('Missing or modified', self.dedicated('doctor', code=2))
+                self.assertIn('Missing or modified', self.dedicated('uninstall', '--apply', code=2))
+                self.assertEqual(self.snapshot(), before)
+                if removed:
+                    self.soul.unlink()
+                else:
+                    self.soul.write_bytes(b'local decision')
+                self.dedicated('uninstall', '--apply')
+                self.assertEqual((self.home / '.seap-backups' / saved).read_bytes(), b'pre-install original')
+                if removed:
+                    self.assertFalse(self.soul.exists())
+                else:
+                    self.assertEqual(self.soul.read_bytes(), b'local decision')
+
     def test_legacy_unproven_and_linked_are_not_adopted(self):
         self.dedicated('install', '--roles', 'reviewer', '--packs', 'core', '--apply')
         old = self.soul.read_bytes()

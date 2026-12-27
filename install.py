@@ -125,6 +125,34 @@ def print_plan(action, plan, show_diff):
             print(entry.diff, end='')
 
 
+def finish_exclusions(update, args, *, confirmed=False):
+    git_id, engine, plan, finish = update.exclusions_completion()
+    print('PENDING_EXCLUSIONS: finish the initial local Git exclusions.')
+    if args.no_local_ignore:
+        print('Local exclusions not changed; rerun without --no-local-ignore to finish.')
+        return
+    ignore = exclusions(update.root, pending=git_id)
+    if ignore:
+        print('refresh .git/info/exclude (keep .ToMerge visible):', *ignore.missing)
+    if args.preview or args.diff:
+        return
+    if not (confirmed or args.apply or confirm('Finish local Git exclusions?')):
+        return
+    update.check()
+    if engine.preview().seal != plan.seal or exclusions(update.root, pending=git_id) != ignore:
+        raise ValueError('Project or local exclusions changed; preview again')
+    if ignore:
+        append_exclusions(ignore)
+
+    def prepare(files):
+        if exclusions(update.root, pending=git_id) is not None:
+            raise ValueError('Local exclusions still pending; preview again')
+        return finish(files)
+
+    engine.apply(plan, prepare)
+    print('Local Git exclusions complete. Rerun to inspect any toolkit update.')
+
+
 def install_project(root, args):
     update = ProjectUpdate(root)
     print(f"{'Unreal' if update.unreal else 'Generic'} project: {root}")
@@ -156,6 +184,8 @@ def install_project(root, args):
     if args.continue_update or args.abort:
         raise ValueError('No pending update session')
     plan = update.inspect()
+    if update.record is not None and 'pending_excludes' in update.record:
+        return finish_exclusions(update, args)
     print_plan(update.action, plan, args.diff)
     if update.action == 'INSTALL':
         for name, data in update.local.items():
@@ -170,20 +200,23 @@ def install_project(root, args):
     print('write receipt', update.receipt)
     ignore = (exclusions(root) if update.action == 'INSTALL' and not args.no_local_ignore else None)
     if ignore:
-        print('refresh .git/info/exclude (keep .ToMerge visible):', *ignore[2])
+        print('refresh .git/info/exclude (keep .ToMerge visible):', *ignore.missing)
     if args.preview or args.diff:
         return
     if not args.apply and not confirm(f'{update.action.title()} these project files?'):
         return
     update.check()
-    if ignore and exclusions(root) != ignore:
-        raise ValueError('Local excludes changed; preview again')
-    result = update.engine.apply(plan, update.prepare_receipt)
+    def prepare(files):
+        if ignore and exclusions(root) != ignore:
+            raise ValueError('Local excludes changed; preview again')
+        return update.prepare_receipt(files, pending_excludes=ignore.git_id if ignore else None)
+
+    result = update.engine.apply(plan, prepare)
     if result.status == 'conflict':
         show_conflicts(result)
         return 1
     if ignore:
-        append_exclusions(ignore)
+        finish_exclusions(update, args, confirmed=True)
     print('Verified project settings. Compare any .ToMerge files manually.')
 
 

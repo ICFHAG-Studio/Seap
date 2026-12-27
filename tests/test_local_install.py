@@ -42,6 +42,41 @@ class LocalInstall(unittest.TestCase):
         self.launch('--apply', '--no-local-ignore')
         self.assertEqual(self.exclude.read_bytes(), b'# keep')
         self.assertTrue((self.root / 'AGENTS.md.ToMerge').is_file())
+        self.assertIn(b'NO_OP', self.launch('--apply'))
+        self.assertEqual(self.exclude.read_bytes(), b'# keep')
+
+    def test_resume_exclusions_after_initial_receipt(self):
+        launcher = self.root.parent / (self.root.name + '-interrupt.py')
+        self.addCleanup(launcher.unlink, missing_ok=True)
+        launcher.write_text(
+            'import os, sys\nfrom pathlib import Path\n'
+            'sys.path.insert(0, str(Path(sys.argv.pop(1))))\n'
+            'import install\n'
+            'def interrupt(plan):\n    os._exit(42)\n'
+            'install.append_exclusions = interrupt\ninstall.main()\n', encoding='utf-8')
+        failed = subprocess.run([sys.executable, '-B', launcher, ROOT, self.root, '--apply'],
+                                cwd=self.root, capture_output=True)
+        self.assertEqual(failed.returncode, 42, failed.stderr)
+        self.assertTrue((self.root / '.seap/project-install.json').is_file())
+        self.assertIn(b'.seap/features.toml', self.git('status', '--porcelain', '-uall'))
+        custom = b'# keep\r\n/private/\r\n# unrelated edit after interruption\r\n'
+        self.exclude.write_bytes(custom)
+        self.assertNotIn(b'NO_OP', self.launch('--preview'))
+        self.assertEqual(self.exclude.read_bytes(), custom)
+        self.assertNotIn(b'NO_OP', self.launch('--no-local-ignore', '--apply'))
+        self.assertEqual(self.exclude.read_bytes(), custom)
+        self.launch('--apply')
+        self.assertTrue(self.exclude.read_bytes().startswith(custom))
+        self.assertNotIn(b'.seap/features.toml', self.git('status', '--porcelain', '-uall'))
+        self.assertIn(b'AGENTS.md.ToMerge', self.git('status', '--porcelain', '-uall'))
+        before = {p: p.stat().st_mtime_ns for p in (self.exclude, *self.root.joinpath('.seap').rglob('*'))}
+        result = subprocess.run([sys.executable, '-B', ROOT / 'install.py', self.root], cwd=self.root,
+                                stdin=subprocess.DEVNULL, capture_output=True, check=True)
+        self.assertIn(b'NO_OP', result.stdout)
+        self.assertEqual({p: p.stat().st_mtime_ns for p in before}, before)
+        self.exclude.write_bytes(custom)
+        self.assertIn(b'NO_OP', self.launch('--apply'))
+        self.assertEqual(self.exclude.read_bytes(), custom)
 
     def test_update_preserves_settings_and_previous_ownership(self):
         (self.root / 'Game.uproject').write_text('{}')

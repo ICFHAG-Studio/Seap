@@ -2,12 +2,30 @@
 import os
 import subprocess
 from pathlib import Path
+from typing import NamedTuple
 
 from .config import ROOT, plain
 
 
-def exclusions(root):
+class ExclusionPlan(NamedTuple):
+    path: Path
+    old: bytes
+    missing: tuple[str, ...]
+    base: bytes
+    git_id: tuple[int, int]
+
+
+def _private_directory(path):
+    info = plain(path).stat()
+    if not path.is_dir() or not info.st_ino:
+        raise ValueError('Expected a private Git directory')
+    return info.st_dev, info.st_ino
+
+
+def exclusions(root, *, pending=None):
     if not (root / '.git').exists():
+        if pending is not None:
+            raise ValueError('Original private Git directory missing; local excludes still pending')
         return None
     env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
     def git(*args):
@@ -20,8 +38,13 @@ def exclusions(root):
         raise ValueError('Unexpected Git root')
     common = plain(Path(git('rev-parse', '--path-format=absolute', '--git-common-dir')))
     if common != root / '.git':
+        if pending is not None:
+            raise ValueError('Git directory is no longer private; local excludes still pending')
         print('Shared or external Git directory: skipping local excludes.')
         return None
+    git_id = _private_directory(common)
+    if pending is not None and tuple(pending) != git_id:
+        raise ValueError('Original private Git directory changed; local excludes still pending')
     path = plain(plain(common / 'info') / 'exclude')
     if path.exists() and (not path.is_file() or path.stat().st_nlink != 1):
         raise ValueError('Expected a private Git exclude file')
@@ -43,12 +66,22 @@ def exclusions(root):
         patterns.append('/Seap')
     missing = [s for s in patterns if s.encode() not in base.splitlines()]
     if missing or base != old:
-        return path, old, missing, base
+        return ExclusionPlan(path, old, tuple(missing), base, git_id)
 
 
 def append_exclusions(plan):
     import tempfile
-    path, old, patterns, base = plan
+    path, old, patterns, base, git_id = plan
+
+    def check():
+        if _private_directory(path.parent.parent) != git_id:
+            raise ValueError('Original private Git directory changed; local excludes still pending')
+        plain(path.parent)
+        if ((plain(path).exists() and (not path.is_file() or path.stat().st_nlink != 1))
+                or (path.read_bytes() if path.exists() else b'') != old):
+            raise ValueError('Git exclusions changed; retry installation')
+
+    check()
     path.parent.mkdir(exist_ok=True)
     if patterns:
         if base and not base.endswith(b'\n'):
@@ -58,8 +91,7 @@ def append_exclusions(plan):
         tmp = Path(stream.name)
     try:
         tmp.write_bytes(base)
-        if (path.read_bytes() if path.exists() else b'') != old:
-            raise ValueError('Git exclusions changed; retry installation')
+        check()
         tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)
