@@ -24,19 +24,8 @@ def settings(root=DEFAULTS, *, missing_defaults=False):
             raise ValueError(f'Unexpected sections in {filename}')
         for group, defaults in spec.items():
             section = data[group]
-            if group == 'routes':
-                if not isinstance(section, dict):
-                    raise ValueError('Expected routes table')
-                for route in section.values():
-                    if (not isinstance(route, dict) or set(route) != {'paths', 'depends', 'resources'}
-                            or not route['paths'] or not all(isinstance(items, list) and
-                            all(isinstance(x, str) and x.strip() for x in items) for items in route.values())
-                            or not set(route['depends']) <= section.keys()):
-                        raise ValueError('Invalid route or dependency')
-                    from .flow import path_key
-                    for path in route['paths']:
-                        path_key(path)
-                continue
+            if group == 'features' and isinstance(section, dict):
+                section.setdefault('workflow_review', False)  # Older projects remain opted out.
             if not isinstance(section, dict) or section.keys() != defaults.keys():
                 raise ValueError(f'Invalid {group} settings')
             for key, value in section.items():
@@ -57,10 +46,10 @@ def digest(blob):
 
 
 def distribution(expected=None):
-    entries = []
+    entries = ['install.py:' + digest(plain(ROOT / 'install.py').read_bytes().replace(b'\r\n', b'\n'))]
     for folder in ('pipeline', 'installers', 'integrations', 'skills', 'docs/examples'):
         for path in sorted((ROOT / folder).rglob('*'), key=lambda p: p.as_posix()):
-            if path.is_file() and path.suffix in {'.py', '.toml', '.md', '.json', '.ignore', '.in'}:
+            if path.is_file() and path.suffix in {'.py', '.toml', '.md', '.json', '.ignore', '.in', '.example'}:
                 content = plain(path).read_bytes().replace(b'\r\n', b'\n')
                 entries.append(path.relative_to(ROOT).as_posix() + ':' + digest(content))
     actual = digest('\n'.join(entries).encode())

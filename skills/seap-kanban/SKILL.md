@@ -18,3 +18,17 @@ For rejected work use `seap-kanban-rework` where available. Evidence alone may n
 Before assigning a reserved build or editor slot to another worker, verify explicit release or authorized handoff from its owner and confirm that conflicting processes have exited. An idle process list is not a release: the worker may be between runs.
 
 Read the live card, prerequisites and open siblings. Reuse matching work. Split by observable result, not file. Record brief milestones, not idle chat. Keep separate implementation, independent review and required QA cards; verify dependency direction after linking. Hand off base, revision/tree, criteria, tests, remaining risk and next owner. A completed card is not approval. For a reproducible defect, route one bounded correction to the same writer and workspace, then resume verification on the replacement. Avoid circular prerequisites. Escalate recurrent disputes with a reproduction.
+
+## Recover interrupted chains
+
+Count all nonterminal work plus the entire proposed batch against the live board limit. Unknown capacity means no insert. Preserve machine tags and use the team's task language for human text. After repeated triage, inspect the latest run and what changed. For an independently executable, authorized remainder, reuse or create one bounded follow-up with evidence, exact revision, missing check and a different recovery step. Keep its original gate and coordinator; never depend on the triage item it must unblock. Do not rewrite the specification just to move a card. Never clone a quota pause, missing decision or outstanding reservation.
+
+Name the next stand owner on the original decision and link it on the receiving card. Verify release, process exit and the recipient's actual run before transfer. If already running, hand off only the outstanding checks; do not redispatch. A queued notification may be stale. Inspect a failed schedule separately from live board state. No recurring checks without an explicit request and stop condition.
+
+## Board safeguards
+
+Check the live board policy before creating or splitting work. For a host with no known policy, do not infer permission. Preserve the local capacity limit, operator holds, quota cooldowns, lifecycle tags and commit convention. A restricted handoff review cannot substitute for independent approval of the actual revision. Do not request a writer-confirmation card for isolated branches. Read the exact-pair contract before release.
+
+## Before handing off
+
+Link only actual prerequisites. Check the live parents and children before completion. A comment is not a state transition. Keep one lane per candidate: first-line checks, independent review, required QA and documentation, then authorized landing. Read back the new edges and assignees. If the board cannot enforce the gate, preserve the hold and hand off manually. Report a short plan and time estimate, meaningful milestones, long checks and changes of direction without duplicating the final handoff. Re-read live state before acting on a notification.

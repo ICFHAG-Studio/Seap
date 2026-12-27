@@ -1,6 +1,6 @@
 # Install SEAP into an Unreal project
 
-Run these commands from the trusted SEAP checkout. Choose one existing Unreal project. This adapter writes project templates and settings only; it does not install agent profiles, engine binaries, an MCP server or plugins. Windows UE 5.8 and 5.9 are workflow targets, not certification.
+For the [one-command installation](../install.md#initialize-the-project), run `python install.py "D:\Games\Example"` from the SEAP checkout. For separate preview, apply and removal steps, use the commands below. On first installation, differing project files receive adjacent `.ToMerge` templates. Uninstall removes only unchanged installer-owned copies and preserves existing or edited ones. Choose one existing Unreal project. This adapter writes project templates and settings only; it does not install agent profiles, engine binaries, an MCP server or plugins. Windows UE 5.8 and 5.9 are workflow targets, not certification.
 
 ```powershell
 $game = 'D:\Games\Example'
@@ -16,6 +16,8 @@ Select a directory with exactly one `.uproject`. The installer creates missing `
 For a pinned install, follow the [reviewed fingerprint procedure](../install.md#pin-the-distribution). Keep the original checkout for inspection and removal. Customize the project’s routes and limits before issuing claims. If the project is nested in Git, coordinate writes at the worktree root, not in the game subdirectory. See the [project workflow](../workflow.md).
 
 ## Removal and recovery
+
+See [updates and local exclusions](../install.md#updates). The project installer does not remove local Git rules. Keep the previous receipt and matching toolkit together for rollback.
 
 Stop workers and release all claims first. Preview uninstall with the same project path; add `--apply` only after inspecting the list of managed and preserved files. Local state and its ignore rule are retained when state exists. A valid edited settings or compass file is a project customization, not permission to overwrite it. Review project-owned ignore rules independently. Restore the previous pinned checkout and retained settings to roll back; do not erase the project or its `.seap` directory to force a reinstall.
 

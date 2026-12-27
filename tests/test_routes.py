@@ -47,6 +47,19 @@ def expected_routes(owners):
 
 
 class Routes(unittest.TestCase):
+    def test_identity_is_verbatim_and_settings_are_separate(self):
+        cfg = settings(DEFAULTS)
+        cfg['language'] = dict(conversation='de', tasks='ru')
+        for linked in (False, True):
+            files = render(Path('.'), ROLES, PACKS[:-1], cfg, linked)
+            for role in ROLES:
+                prefix = f'profiles/{role}/'
+                source = Path('integrations/hermes') / prefix / 'SOUL.md'
+                self.assertEqual(files[prefix + 'SOUL.md'], source.read_bytes())
+                routes = files[prefix + 'skills/seap-context/references/routes.md'].decode()
+                self.assertIn('conversation in de', routes)
+                self.assertIn('card text in ru', routes)
+
     def test_editor_requires_both_opt_ins_and_grants_no_access(self):
         base = settings(DEFAULTS)
         enabled = {**base, 'features': {**base['features'], 'editor_integration': True}}
@@ -61,7 +74,7 @@ class Routes(unittest.TestCase):
                 opted_in = render(home, roles, PACKS, enabled, linked)
                 for role in roles:
                     with self.subTest(role=role, linked=linked):
-                        prefix = f'profiles/seap-{role}/'
+                        prefix = f'profiles/{role}/'
                         for files, offered in ((default, False), (opted_in, role in UE_ROLES)):
                             cfg = json.loads(files[prefix + 'config.yaml'])
                             self.assertEqual(set(cfg), {'description', 'skills', 'auxiliary'})
@@ -85,7 +98,7 @@ class Routes(unittest.TestCase):
                                               (PACKS[:-1], ['seap-ue-mass'], {'seap-ue-mass'})):
                     with self.subTest(linked=linked, only=only):
                         files = render(Path(folder), ['coder'], packs, config, linked, only)
-                        prefix = 'profiles/seap-coder/'
+                        prefix = 'profiles/coder/'
                         route = files[prefix + 'skills/seap-context/references/routes.md'].decode()
                         skills = set(re.findall(r'^- `([^`]+)`:', route, re.M))
                         self.assertEqual({s for s in skills if s.startswith('seap-ue-')}, expected)
@@ -100,9 +113,9 @@ class Routes(unittest.TestCase):
                 home = Path(folder)
                 manage(home, 'install', apply=True, linked=linked)
                 manage(home, 'doctor')
-                self.assertEqual({p.name for p in (home / 'profiles').iterdir()}, {'seap-' + r for r in ROLES})
+                self.assertEqual({p.name for p in (home / 'profiles').iterdir()}, {r for r in ROLES})
                 for role in ROLES:
-                    profile = home / 'profiles' / ('seap-' + role)
+                    profile = home / 'profiles' / role
                     config = json.loads((profile / 'config.yaml').read_text())['skills']
                     self.assertEqual(config['auto_load'], ['seap-context'])
                     dirs = [Path(p) for p in config['external_dirs']] + list((profile / 'skills').glob('seap-*'))

@@ -11,11 +11,23 @@ class SkillTransfer(unittest.TestCase):
     def delivered(self, role, relative):
         with tempfile.TemporaryDirectory() as folder:
             files = render(Path(folder), [role], PACKS[:-1], settings(DEFAULTS), False)
-        prefix = f'profiles/seap-{role}/skills/'
+        prefix = f'profiles/{role}/skills/'
         owner = relative.split('/')[0]
         routes = files[prefix + 'seap-context/references/routes.md'].decode()
         self.assertIn(f'`{owner}`:', routes)
         return files[prefix + relative].decode()
+
+    def test_migration_decisions(self):
+        for role, target, text in [
+            ('coder', 'seap-ue-mass/references/field-guide.md', 'authoritative wave'),
+            ('qa_engineer', 'seap-ue-mass/references/field-guide.md', 'zero new entities'),
+            ('qa_engineer', 'seap-ue-mass/references/field-guide.md', 'partial success is not full acceptance'),
+            ('reviewer', 'seap-review/SKILL.md', 'restricted review lane'),
+            ('hermes_steward', 'seap-hermes-audit/SKILL.md', 'forced by the dispatcher'),
+            ('orchestrator', 'seap-kanban/SKILL.md', 'actual prerequisites'),
+        ]:
+            with self.subTest(role=role):
+                self.assertIn(text, self.delivered(role, target))
 
     def test_cleanup_inventory_is_not_removal_authority(self):
         body = self.delivered('dev_ops', 'seap-workspace/references/preservation.md')

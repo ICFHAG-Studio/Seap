@@ -13,9 +13,10 @@ def workspace(reason, free, estimate, floor, reserved, count, limit):
         return 'READ_ONLY'
     if not estimate or free < floor + reserved + estimate:
         return 'WAIT'
-    if reason == 'ordinary':
-        return 'REUSE'
-    if reason in ('experiment', 'separate-revision', 'mandatory') and estimate and count < limit:
+    # The disk probe has no authoritative chain, branch or live owner evidence.
+    if reason == 'assigned':
+        return 'WAIT'
+    if reason in ('ordinary', 'experiment', 'separate-revision', 'mandatory') and estimate and count < limit:
         return 'ISOLATE'
     return 'WAIT'
 
@@ -32,7 +33,7 @@ def attach(con, shared):
         con.execute('ATTACH DATABASE ? AS repository', (str(shared),))
 
 
-def reserve(db, owner, tags, paths, resources, limit, *, base=None, run=None, shared=None):
+def reserve(db, owner, tags, paths, resources, limit, *, base=None, run=None, shared=None, isolated=None):
     if not owner.strip() or not tags or not paths:
         raise ValueError('Unresolved owner, tags or paths')
     if any(not re.fullmatch('[a-z][a-z0-9_-]*', t) for t in tags + resources):
@@ -40,14 +41,19 @@ def reserve(db, owner, tags, paths, resources, limit, *, base=None, run=None, sh
     if shared is not None and not run:
         raise ValueError('Expected a run identifier for a shared claim')
     keys = [path_key(p) for p in paths]
-    payload = json.dumps([tags, keys, resources, base, run])
+    if isolated and shared is None:
+        raise ValueError('Isolation requires a shared Git registry')
+    payload = json.dumps([tags, keys, resources, base, run] + ([isolated] if isolated else []))
     with closing(sqlite3.connect(db)) as con, con:
         attach(con, shared)
         con.execute('BEGIN IMMEDIATE')
         con.execute('CREATE TABLE IF NOT EXISTS claims (owner TEXT PRIMARY KEY, payload TEXT)')
         capacity = limit
+        local = con.execute('SELECT owner, payload FROM claims').fetchall()
+        if local and (isolated or any(len(json.loads(item)) == 6 for _, item in local)):
+            raise ValueError('WAIT: checkout already reserved')
         if shared is None:
-            rows = con.execute('SELECT owner, payload FROM claims').fetchall()
+            rows = local
         else:
             con.execute('CREATE TABLE IF NOT EXISTS repository.active_claims '
                         '(run TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL, payload TEXT NOT NULL, '
@@ -62,7 +68,13 @@ def reserve(db, owner, tags, paths, resources, limit, *, base=None, run=None, sh
             raise ValueError(f'WAIT: held by {owner}')
         held_slots = set()
         for other, record in rows:
-            areas, files, slots = json.loads(record)[:3]
+            prior = json.loads(record)
+            areas, files, slots = prior[:3]
+            if isolated and len(prior) == 6:
+                if other == owner or set(isolated) & set(prior[5]):
+                    raise ValueError(f'WAIT: held by {other}')
+                held_slots.update(slots)
+                continue
             overlap = any(x.startswith(y) or y.startswith(x) for x in keys for y in files)
             if overlap or set(tags) & set(areas) or (shared is None and set(resources) & set(slots)):
                 raise ValueError(f'WAIT: held by {other}')
@@ -83,7 +95,7 @@ def claim_record(db, owner, run, remove=False, shared=None):
         attach(con, shared)
         con.execute('BEGIN IMMEDIATE')
         row = con.execute('SELECT payload FROM claims WHERE owner=?', (owner,)).fetchone()
-        if not row or len(record := json.loads(row[0])) != 5 or record[4] != run:
+        if not row or len(record := json.loads(row[0])) not in (5, 6) or record[4] != run:
             raise ValueError('Unknown or stale claim')
         if remove:
             if shared is not None:
@@ -93,7 +105,7 @@ def claim_record(db, owner, run, remove=False, shared=None):
                 if removed != 1 or count != len(record[2]):
                     raise ValueError('Shared claims changed; inspect before release')
             con.execute('DELETE FROM claims WHERE owner=?', (owner,))
-        return record
+        return record[:5]
 
 
 def release(db, owner, run=None, shared=None):

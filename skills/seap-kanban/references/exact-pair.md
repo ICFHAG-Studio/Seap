@@ -1,6 +1,6 @@
 # Before using a machine-checked board
 
-Read the host's project policy before creating, linking or completing cards. Check the actual assignees, required tags, prerequisites, metadata fields, tier rules and return route. SEAP installs `seap-` names, not aliases. A policy that requires literal `reviewer` and `qa_engineer` cannot run that lane with the prefixed profiles. An unreachable policy is not a match. In either case make a **manual handoff** of the pair, evidence, pending gates and owners; leave the board untouched. A manual ledger cannot release a machine gate. Do not impersonate a worker, drop tags, create an untagged replacement or patch the dispatcher.
+Read the host's project policy before creating, linking or completing cards. Check the actual assignees, required tags, prerequisites, metadata fields, tier rules and return route. Use the actual repository role names. If the policy is unreachable or does not match, make a **manual handoff** of the pair, evidence, pending gates and owners; leave the board untouched. A manual ledger cannot release a machine gate. Do not impersonate a worker, drop tags, create an untagged replacement or patch the dispatcher.
 
 For hosts using the following exact-pair contract:
 
@@ -12,3 +12,5 @@ For hosts using the following exact-pair contract:
 | `[gate:landing-s]` | Direct approved review parent, only for an explicitly exempt tier S change | Same source pair. Reviewer must record `tier: S` and `qa_required: false`. Otherwise use the QA lane                  |
 
 Read back the actual graph, verdicts and pair. Card completion, short IDs or a green verdict on another revision do not release a gate. On a defect keep downstream work waiting, return the evidence to the same writer and obtain fresh review and required QA for the replacement. If only evidence is missing, keep the original pair. Do not land from a manual review of uncommitted files.
+
+For a changed documented contract or top-risk candidate, route QA to a separate documentation revision and then to the existing landing. Keep the required direct review and QA parents; a documentation comment is not a release. Check the active hook and intended staged tree before committing. Compare the recorded pair with the actual post-hook tree before handing over. Recheck ancestry and the live target before local integration. Never infer merge authority from a green gate.

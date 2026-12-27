@@ -13,8 +13,8 @@ from .flow import release, reserve, assess, load, scenarios, valid_id, workspace
 from .config import ROOT, plain, settings
 
 
-def init(project, apply):
-    from .project import BASE_FILES
+def init(project, apply, *, expected=None):
+    from .project import BASE_FILES, merge_copy
     pending = {}
     for dest, src in BASE_FILES.items():
         target = project / dest
@@ -24,12 +24,22 @@ def init(project, apply):
             raise ValueError(f'Not a directory: {target.parent}')
         if target.exists() and not target.is_file():
             raise ValueError(f'Not a file: {target}')
+        payload = (ROOT / src).read_bytes()
         if not target.exists():
-            pending[dest] = (ROOT / src).read_bytes()
-    for dest in BASE_FILES:
-        print('create' if dest in pending else 'keep', dest)
+            pending[dest] = payload
+        elif side := merge_copy(project, dest, payload):
+            if not (project / side).exists():
+                pending[side] = payload
+            else:
+                if expected is None:
+                    print('keep', side)
+    if expected is None:
+        for dest in dict.fromkeys([*BASE_FILES, *pending]):
+            print('create' if dest in pending else 'keep', dest)
     if not apply:
-        return
+        return pending
+    if expected is not None and expected != pending:
+        raise ValueError('Project changed during preview; run again')
     created = []
     try:
         for dest, payload in pending.items():
@@ -56,6 +66,26 @@ def execute(args):
     preview = args.action == 'actor' or (args.action in ('workspace', 'ue-build') and not config.exists())
     cfg = settings(DEFAULTS if preview else config)
     limits = cfg['workspace']
+    if args.action == 'review-workflow':
+        if not cfg['features']['workflow_review']:
+            raise ValueError('Enable workflow_review in project features.toml to analyze a report')
+        if args.approved_pin is not None and not valid_id(args.approved_pin, 64):
+            raise ValueError('Expected a 64-character lowercase fingerprint')
+        plan, report = load(args.plan), load(args.report)
+        scenarios(plan)
+        status, reason = assess(plan, report, expected=args.approved_pin)
+        suggestion = {
+            'BLOCKED': 'Resolve approval, identity or evidence gaps before interpreting the results.',
+            'NOT RUN': 'Add the missing check to the handoff and require its result before closure.',
+            'FAIL': 'Preserve the reproduction and add a regression control before retrying.',
+            'PASS': 'No process change indicated by this report alone.',
+        }[status]
+        results = report.get('results') if isinstance(report, dict) else None
+        if status == 'NOT RUN' and isinstance(results, dict) and any(
+                results.get(k, 'NOT RUN') == 'NOT RUN' for k in plan['interactions']):
+            suggestion = 'Schedule the missing interaction on the same artifact before closing the group.'
+        print(json.dumps(dict(advisory_only=True, observation=status, reason=reason, suggestion=suggestion)))
+        return 0
     if args.action == 'batch':
         members = set(args.tasks)
         ready = set(args.ready)
@@ -95,7 +125,8 @@ def execute(args):
         print(json.dumps(dict(decision=decision, free_gib=free, active=count,
                               estimate_gib=args.estimate_gib, reserved_gib=args.reserved_gib,
                               minimum_free_gib=limits['min_free_gib'],
-                              advice='Wait; check estimate, slots and disk; ask before archive or cleanup'
+                              advice='Verify chain, live owner release, branch and exact commit/tree before reuse'
+                              if args.reason == 'assigned' else 'Wait; check estimate, slots and disk; ask before archive or cleanup'
                               if decision == 'WAIT' else 'Check policy before writing')))
         return int(decision == 'WAIT')
     if args.action in ('pin', 'verify'):
@@ -159,25 +190,37 @@ def execute(args):
     pending = list(domains)
     resources = set(args.resources)
     while pending:
-        route = cfg['routes'][pending.pop()]
-        resources.update(route['resources'])
-        pending.extend(set(route['depends']) - domains)
-        domains.update(route['depends'])
+        route = routes[pending.pop()]
+        resources.update(route.resources)
+        pending.extend(set(route.depends) - domains)
+        domains.update(route.depends)
     selected = [routes[x] for x in sorted(domains)]
-    if any(not r.tags for r in selected):
+    if any(not r.tags for r in selected) or any(not routes[d].paths for d in args.domains):
         raise ValueError('Unresolved domain; do not start another writer')
     tags = sorted({t for r in selected for t in r.tags})
-    allowed = [path_key(p) for name in args.domains for p in cfg['routes'][name]['paths']]
+    allowed = [path_key(p) for name in args.domains for p in routes[name].paths]
     for path in args.paths:
         candidate = project / path
         if (candidate.resolve() != candidate.absolute() or not candidate.resolve().is_relative_to(project)
                 or not any(path_key(path).startswith(prefix) for prefix in allowed)):
             raise ValueError('Outside declared route or redirected')
     limit = limits['max_parallel_tasks'] if cfg['features']['parallel_writes'] else 1
+    isolated = None
+    if args.isolated:
+        if not shared or not (project / '.git').is_file() or git(project, 'rev-parse', '--show-prefix'):
+            raise ValueError('Expected a linked worktree root')
+        private = Path(git(project, 'rev-parse', '--absolute-git-dir')).resolve()
+        if private.parent != (common / 'worktrees').resolve() or Path(git(project, 'rev-parse', '--show-toplevel')).resolve() != project:
+            raise ValueError('Expected a registered linked worktree')
+        branch = git(project, 'branch', '--show-current')
+        if not branch:
+            raise ValueError('Isolated claims require a named branch')
+        isolated = ['gitdir:' + str(private), 'branch:' + branch]
+        limit = limits['max_parallel_tasks']
     base = git(project, 'rev-parse', 'HEAD') if (project / '.git').exists() else None
     run = uuid4().hex
     state.mkdir(parents=True, exist_ok=True)
-    reserve(db, args.owner, tags, args.paths, sorted(resources), limit, base=base, run=run, shared=shared)
+    reserve(db, args.owner, tags, args.paths, sorted(resources), limit, base=base, run=run, shared=shared, isolated=isolated)
     print(json.dumps(dict(owner=args.owner, run=run, tags=tags, paths=args.paths, base=base,
                           resources=sorted(resources), required=[r.required for r in selected])))
     return 0
@@ -197,13 +240,14 @@ def main():
     actor.add_argument('--module', required=True)
     actor.add_argument('--copyright', default='')
     plan = commands.add_parser('workspace')
-    plan.add_argument('reason', choices=['read', 'ordinary', 'conflict', 'experiment', 'separate-revision', 'mandatory'])
+    plan.add_argument('reason', choices=['read', 'ordinary', 'assigned', 'conflict', 'experiment', 'separate-revision', 'mandatory'])
     plan.add_argument('--volume', type=Path)
     plan.add_argument('--active', type=int)
     plan.add_argument('--estimate-gib', type=int, default=0)
     plan.add_argument('--reserved-gib', type=int, default=0)
     claim = commands.add_parser('claim')
     claim.add_argument('owner')
+    claim.add_argument('--isolated', action='store_true', help='Reserve a named linked worktree and shared resources')
     claim.add_argument('--domains', nargs='+', required=True)
     claim.add_argument('--paths', nargs='+', required=True)
     claim.add_argument('--resources', nargs='+', default=[])
@@ -212,6 +256,10 @@ def main():
         command.add_argument('owner')
         command.add_argument('--run', required=True)
     commands.add_parser('pin').add_argument('plan', type=Path)
+    review = commands.add_parser('review-workflow', help='Suggest a process improvement from one report, not approval')
+    review.add_argument('--plan', type=Path, required=True)
+    review.add_argument('--report', type=Path, required=True)
+    review.add_argument('--approved-pin', help='Recorded pin for real reports; omit for plan-only examples')
     verify = commands.add_parser('verify')
     verify.add_argument('--plan', required=True, type=Path)
     verify.add_argument('--report', required=True, type=Path)

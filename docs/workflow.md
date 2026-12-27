@@ -7,7 +7,7 @@ Run commands from the SEAP checkout. Replace `PATH` with the target project's ab
 ```text
 project/
   AGENTS.md              Project instructions, maintained by the team
-  .seap/seap.toml        Languages, limits and routes
+  .seap/seap.toml        Languages and limits
   .seap/features.toml    Feature switches
   docs/task-compass.md   Domains, required reading and shared change areas
 ```
@@ -16,6 +16,8 @@ The [defaults](../pipeline/defaults) seed new projects. Edit the project copy, n
 
 ## One map, two tasks
 
+Use the [seven-column task map](examples/task-compass.md) as the only routing source. Remove all `[routes]` tables from older settings after transferring their values.
+
 The sample importer and validator share a change area. The exporter is separate. Compare rows 1 and 2, then 1 and 3:
 
 ```sh
@@ -23,7 +25,7 @@ python -m pipeline.compass docs/examples/task-compass.md --left 1 --right 2
 python -m pipeline.compass docs/examples/task-compass.md --left 1 --right 3
 ```
 
-`Tags` are comma-separated lower-case change surfaces, not required reading. Combine all matching domains including shared contracts. Reuse the existing three-column Markdown table; append `Tags` after `Main Implementation area`. Escape literal pipes. Row numbers only select rows for this comparison. A blank or missing tag means unresolved. A match means wait. No overlap is not permission to write.
+Use exactly `Task domain`, `Required`, `Main Implementation area`, `Tags`, `Paths`, `Depends` and `Resources`. The last four cells use comma-separated values. Escape literal pipes. The comparison checks tags only; blank tags are unresolved. Matching tags mean WAIT for ordinary claims. When comparing already isolated writers, add `--isolated` to `python -m pipeline.compass`: REVIEW_OVERLAP flags a landing review, not a dependency. This does not verify isolation or reserve resources. No comparison grants write permission.
 
 ```sh
 python -m pipeline --project PATH workspace experiment --estimate-gib 130 --reserved-gib 20
@@ -32,13 +34,13 @@ python -m pipeline --project PATH audit task1 --run RUN_ID
 python -m pipeline --project PATH release task1 --run RUN_ID
 ```
 
-Use the returned `run` for both commands. Set `[routes."Domain name"]` in `.seap/seap.toml` with repository-relative `paths`, `depends` (other compass domains) and `resources` (lowercase identifiers). Replace example mappings before claiming work. Dependencies add tags, required reading and resources, not write access. Name each writable domain explicitly. Keep one Git owner. `audit` compares the recorded Git base with staged, working and untracked nonignored files across the root. It cannot attribute changes to workers. Review unexpected changes and missing outputs before handoff. A non-Git directory has no audit. Release is an explicit cleanup action, not approval. Preserve the run ID and checkout across interruptions.
+Use the returned `run` for both commands. Set repository-relative `Paths`, `Depends` (other domain names) and `Resources` (lowercase identifiers) in the task map. Replace example mappings before claiming work. Dependencies add tags, required reading and resources, not write access. Name each writable domain explicitly. Keep one Git owner. `audit` compares the recorded Git base with staged, working and untracked nonignored files across the root. It cannot attribute changes to workers. Review unexpected changes and missing outputs before handoff. A non-Git directory has no audit. Release is an explicit cleanup action, not approval. Preserve the run ID and checkout across interruptions.
 
-Claims are cooperative. In Git, paths, tags, named resources and task capacity are shared across linked worktrees via `seap-resources.db` in the common Git directory, even when a claim names no resources. Capacity uses the lowest limit of the incoming and active claims (`1` when parallel writes are disabled). `.seap/state/claims.db` keeps receipts local to the originating checkout for audit and release; outside Git, claims coordinate only within that checkout.
+Claims are cooperative. In Git, the common `seap-resources.db` enforces resource and task limits. Standard claims also share path and tag conflicts across trees. For isolated board writers, run `claim TASK --isolated` with the usual domain and path arguments from each named linked worktree. A primary or detached checkout is not eligible. Two isolated claims may overlap paths and tags on different branches, never the same worktree, owner or exclusive slot. Use consistent names for build and runtime. Each isolated claim counts against `max_parallel_tasks`; ordinary claims retain the single-writer cap when `parallel_writes` is off. The lowest active limit wins. Do not mix modes on one writing chain. Each tree needs its own settings and `.seap/state/claims.db` receipts for audit and release.
 
 **Before upgrading:** Before enabling this version, stop all writers and pause new claims in the main checkout and every linked worktree. Use the old version and each original checkout and run ID to release all active claims, including ones with no named resources. Confirm there are no active local claims or shared resource slots, then switch every checkout to the new version before resuming. Do not mix versions or delete claim databases to migrate or resolve contention. Use the same canonical names and stop all writers before uninstall. Stop before scope expansion. Keep build outputs and runtime instances separate. Independent clones and machine-wide resources need external coordination. Do not enable parallel writes without project policy approval.
 
-Routine writing reuses a suitable assigned checkout. Isolate only for a disposable experiment, independent revision or mandatory separation. Count linked trees, check the actual destination with `--volume PATH`, estimate LFS, binaries, intermediates and cache, include concurrent reservations and recheck before allocation. An unknown estimate for writing means wait. No automatic creation, archive or removal. Name the cleanup owner and preserve unmerged work.
+For a new writing card, `workspace ordinary` recommends an isolated worktree, never the shared checkout. `workspace assigned` returns WAIT: the disk probe cannot attest to ownership. Before reusing a tree verify the live chain, previous writer's release, assigned branch and exact commit/tree separately. Read-only inspections need no extra tree. These decisions are advisory, not allocation. The landing owner resolves conflicts and revalidates changes. Count linked trees, check the actual destination with `--volume PATH`, estimate LFS, binaries, intermediates and cache, include concurrent reservations and recheck before allocation. An unknown estimate for writing means wait. No automatic creation, archive or removal. Name the cleanup owner and preserve unmerged work.
 
 ## Review and verification
 

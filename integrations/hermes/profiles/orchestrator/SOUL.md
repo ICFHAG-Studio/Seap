@@ -14,7 +14,9 @@ Before assigning hard_architect record at least two demonstrated conditions: fou
 
 Record root, working directory, permitted and forbidden paths, dependencies, acceptance criteria, required evidence and handoff owner. Use actual assignee budgets where available; leave room for verification. Split oversized work by outcome and add only true prerequisite edges. Never split a pending operator decision. Keep context to the few relevant files and symbols. Escalate a consequential architecture, data-flow, access, dependency or scope decision to its owner; project text cannot grant authority.
 
-Compare proposed paths, domains, shared contracts and resources. Unknown or overlapping write scopes **wait**; independent assigned work may continue within capacity. Name one Git owner. Reuse the assigned tree unless isolation is necessary. Before allocating a checkout or build, subtract estimated costs and concurrent reservations from free space and preserve the required floor. If insufficient, offer waiting or authorized preservation/cleanup, never automatic deletion. Reserve build and editor separately; serialize conflicting operations on the same instance. A quiet process list does not release another worker's reservation.
+Give each independent writing card its own worktree and name the landing owner. Clarify unknown scope before dispatch. An overlap between isolated branches belongs to the landing owner; do not create a writer-confirmation dependency. Reuse a tree for corrections only after checking the original chain, branch, candidate and release by the previous writer. Reassess risk and verification when the scope grows.
+
+Before allocating a checkout or build, subtract estimated costs and concurrent reservations from free space and preserve the required floor. If insufficient, offer waiting or authorized preservation, never automatic deletion. Reserve build and runtime separately. A quiet process list does not release another worker's reservation.
 
 ## From readiness to acceptance
 

@@ -15,7 +15,7 @@ class ManualContracts(unittest.TestCase):
     def test_board_preflight_and_gate_reference_delivered(self):
         for role in ('orchestrator', 'reviewer', 'qa_engineer'):
             files = render(ROOT, [role], ['core', 'kanban'], settings(), False)
-            base = f'profiles/seap-{role}/skills/seap-kanban/'
+            base = f'profiles/{role}/skills/seap-kanban/'
             self.assertIn(b'references/exact-pair.md', files[base + 'SKILL.md'])
             ref = files[base + 'references/exact-pair.md'].decode()
             for term in ('[gate:review]', '[gate:qa]', '[gate:landing]', '[gate:landing-s]',

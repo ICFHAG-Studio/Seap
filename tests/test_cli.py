@@ -28,6 +28,21 @@ class Cli(unittest.TestCase):
         self.assertEqual(config.read_text(), 'custom')
         self.call('workspace', 'ordinary', code=2)
 
+        side = config.with_name('features.toml.ToMerge')
+        self.assertEqual(side.read_bytes(), Path('pipeline/defaults/features.toml').read_bytes())
+        self.assertCountEqual(self.project.rglob('*.ToMerge'), [side, self.project / 'AGENTS.md.ToMerge'])
+
+    def test_workflow_review_is_opt_in(self):
+        self.call('init', '--apply')
+        flags = self.project / '.seap/features.toml'
+        args = ('review-workflow', '--plan', 'docs/examples/plan.json', '--report', 'docs/examples/report.json')
+        self.assertIn('workflow_review', self.call(*args, code=2))
+        flags.write_bytes(flags.read_bytes().replace(b'workflow_review = false', b'workflow_review = true'))
+        result = json.loads(self.call(*args))
+        self.assertEqual(result['observation'], 'NOT RUN')
+        self.assertIn('ImportThenExport', result['reason'])
+        self.assertIn('interaction', result['suggestion'])
+
     def test_workspace(self):
         self.assertIn('WAIT', self.call('workspace', 'experiment', '--estimate-gib', '500000', '--active', '0', code=1))
 

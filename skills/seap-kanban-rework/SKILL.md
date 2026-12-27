@@ -13,3 +13,7 @@ Inspect the latest review and QA findings, live graph, writer workspace and down
 4. On resumption compare the new commit and tree with the old pin. Supersede changed candidates, obtain fresh approval and repeat required checks. A corrected report on an unchanged revision is evidence, not a new implementation.
 
 Example: QA finds a stale binding after review passed. Route the fix to the author, invalidate review for the changed code and keep integration waiting for both replacement verdicts.
+
+## Closed or superseded gates
+
+A completed negative gate cannot be reopened as a review in progress. Mark the old verdict superseded. After correction, pin the new pair on a fresh instance of that gate and route all affected downstream gates through it. Reuse the rest of the lane. Never release a downstream stage on an older verdict. A genuine unsatisfied parent already holds a task: do not block twice. For a resumed run check the repaired criterion against primary evidence and route only remaining failures. An out-of-contract expectation is not a defect; report it separately without waiving required checks.

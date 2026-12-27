@@ -35,15 +35,13 @@ class Lifecycle(unittest.TestCase):
         import inspect
         self.assertIn('only', inspect.signature(hermes.manage).parameters)
         hermes.manage(self.root, 'install', apply=True, **options)
-        role = self.root / 'profiles/seap-coder'
+        role = self.root / 'profiles/coder'
         self.assertTrue((role / 'skills/seap-ue-build/SKILL.md').exists())
         self.assertFalse((role / 'skills/seap-ue-mass').exists())
         runtime = role / 'runtime.txt'
         runtime.write_text('retain')
         hermes.manage(self.root, 'doctor')
         hermes.manage(self.root, 'uninstall', apply=True)
-        with self.assertRaises(ValueError):
-            hermes.manage(self.root, 'install', apply=True, **options)
         hermes.manage(self.root, 'install', apply=True, reconnect=True, **options)
         self.assertEqual(runtime.read_text(), 'retain')
         receipt = json.loads((self.root / hermes.MARK).read_bytes())

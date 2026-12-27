@@ -11,7 +11,9 @@ class Flow(unittest.TestCase):
         self.assertEqual(workspace('experiment', 170, 100, 50, 30, 0, 1), 'WAIT')
         self.assertEqual(workspace('experiment', 200, 100, 50, 30, 1, 1), 'WAIT')
         self.assertEqual(workspace('experiment', 200, 0, 50, 30, 0, 1), 'WAIT')
-        self.assertEqual(workspace('ordinary', 200, 1, 50, 30, 0, 1), 'REUSE')
+        self.assertEqual(workspace('ordinary', 200, 1, 50, 30, 0, 1), 'ISOLATE')
+        self.assertEqual(workspace('ordinary', 200, 1, 50, 30, 1, 1), 'WAIT')
+        self.assertEqual(workspace('assigned', 200, 1, 50, 30, 1, 1), 'WAIT')
         self.assertEqual(workspace('conflict', 200, 1, 50, 30, 0, 1), 'WAIT')
 
     def test_locks(self):

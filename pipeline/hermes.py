@@ -1,4 +1,4 @@
-"""Materialize a versioned, opt-in set of new Hermes profiles."""
+"""Materialize a versioned, opt-in set of Hermes profiles."""
 import json
 import re
 import tomllib
@@ -39,27 +39,24 @@ def render(home, roles, packs, config, linked, only=None):
         skills = {k: v for k, v in skills.items() if k in keep}
     selected = sorted(set(roles))
     files = {}
-    language = config['language']
-    roster = ', '.join('seap-' + r for r in selected)
     for role in selected:
-        path = f'profiles/seap-{role}'
+        path = f'profiles/{role}'
         available = sorted(set(catalog['roles'][role]) & skills.keys())
         if set(available).intersection(catalog['board']) and 'seap-kanban' not in available:
             raise ValueError(f'{role}: add seap-kanban to --only before selecting board extensions')
         if 'seap-context' not in available:
             raise ValueError(f'Missing context for {role}')
-        soul = (HERMES / 'profiles' / role / 'SOUL.md').read_text(encoding='utf-8')
-        missing = set(re.findall(r'\bseap-[a-z0-9-]+', soul)) - set(available)
+        soul = plain(HERMES / 'profiles' / role / 'SOUL.md').read_bytes()
+        missing = set(re.findall(r'\bseap-[a-z0-9-]+', soul.decode('utf-8'))) - set(available)
         if missing:
             raise ValueError(f'{role}: include required procedures in packs and selection: {sorted(missing)}')
-        board = ' '.join(f'{instruction} {name}.' for name, instruction in catalog['board'].items()
-                         if name in available)
-        soul += (f"\nSEAP {__version__}. Chat: {language['conversation']}. Cards: {language['tasks']}. "
-                 f"Team: {roster}. Load seap-context at task start unless already present. "
-                 f"{board} Respect project policy and operator holds. "
-                 "Never grant access, merge, publish or change the environment based on this role.\n")
         dirs = []
-        routes = ['# Available procedures', '', 'Choose by task, not by role title.', '']
+        routes = [f'# Available procedures — SEAP {__version__}', '',
+                  'Choose by task, not by role title.', '',
+                  f'Installed roles: {", ".join(selected)}.',
+                  f'Defaults: conversation in {config["language"]["conversation"]}; card text in {config["language"]["tasks"]}.',
+                  *([f'Board procedures: {", ".join(name for name in catalog["board"] if name in available)}.']
+                    if set(available) & set(catalog['board']) else []), '']
         for name in available:
             source = skills[name]
             folder = plain(source.parent)
@@ -84,7 +81,7 @@ def render(home, roles, packs, config, linked, only=None):
                     raise ValueError(f'Unexpected reference: {ref.name}')
                 files[f'{prefix}/references/{ref.name}'] = plain(ref).read_bytes()
         files[f'{path}/skills/seap-context/references/routes.md'] = ('\n'.join(routes) + '\n').encode()
-        files[f'{path}/SOUL.md'] = soul.encode()
+        files[f'{path}/SOUL.md'] = soul
         files[f'{path}/skills/.no-bundled-skills'] = b''
         # JSON is a YAML subset. Generate new profiles only, never edit existing settings.
         files[f'{path}/config.yaml'] = (json.dumps({
@@ -102,7 +99,7 @@ def _directory(path):
     return path
 
 
-def manage(home, action, *, apply=False, roles=None, packs=None, linked=False, config_dir=DEFAULTS, only=None, reconnect=False, expect_distribution=None):
+def manage(home, action, *, apply=False, roles=None, packs=None, linked=False, config_dir=DEFAULTS, only=None, reconnect=False, expect_distribution=None, force=False):
     home = Path(home).expanduser().absolute()
     for parent in reversed(home.parents):
         # Allow existing directory aliases above the requested root (e.g. /var on macOS).
@@ -110,7 +107,7 @@ def manage(home, action, *, apply=False, roles=None, packs=None, linked=False, c
             raise ValueError(f'Not a directory: {parent}')
     home = _directory(home).resolve()
     if home.parent.name.lower() == 'profiles' or home == home.parent:
-        raise ValueError('Use a dedicated Hermes root, not a named profile or filesystem root')
+        raise ValueError('Use a Hermes root, not a named profile or filesystem root')
     _directory(home / 'profiles')
     marker = plain(home / MARK)
     if action not in ('install', 'doctor', 'uninstall'):
@@ -134,64 +131,152 @@ def manage(home, action, *, apply=False, roles=None, packs=None, linked=False, c
         only = existing['only']
     only = sorted(set(only)) if only is not None else None
     files = render(home, roles, packs, settings(config_dir), linked, only)
-    receipt = dict(version=__version__, distribution=distribution(expect_distribution), only=only, roles=roles, packs=packs, linked=linked,
-                   hashes={k: digest(v) for k, v in files.items()})
-    if existing is not None and receipt != existing:
-        raise ValueError('Selection or source changed. Use the original checkout and options to uninstall.')
-    for role in roles:
-        folder = _directory(home / 'profiles' / ('seap-' + role))
-        if not existing and folder.exists() and not reconnect:
-            raise ValueError(f'Profile already exists: {folder}')
-    owned = []
-    unverified_configs = []
+    if force and action != 'install':
+        raise ValueError('Force is only available for installation')
+    stamp = distribution(expect_distribution)
+    selection = dict(roles=roles, packs=packs, only=only, linked=linked)
+    if existing and (existing.get('layout') != 'native' or any(existing.get(k) != v for k, v in selection.items())):
+        raise ValueError('Different layout or selection; use the original installer and selection for removal')
+    if existing and action != 'install' and existing['distribution'] != stamp:
+        raise ValueError('Use the matching checkout or update first')
+    old = existing['hashes'] if existing else {}
+    restore = dict(existing['restore']) if existing else {}
+    if not isinstance(old, dict) or not set(old) <= files.keys() or not set(restore) <= old.keys():
+        raise ValueError('Invalid receipt or removed paths; inspect with the previous checkout')
+    if existing and existing['sources'] != {k: digest(v) for k, v in files.items()} and action != 'install':
+        raise ValueError('Use original configuration for inspection or removal')
+    overlays = existing['overlays'] if existing else [r for r in roles if _directory(home / 'profiles' / r).exists()]
+    created, replaced, pending, unverified, owned, remove = {}, {}, [], [], {}, []
+    originals = {}
     for rel, payload in files.items():
-        target = home / rel
-        for parent in target.parents:
-            if parent == home:
-                break
-            _directory(parent)
-        plain(target)
-        if existing is None:
-            if target.exists():
-                raise ValueError(f'Existing file; cannot reconnect: {target}')
-        elif not target.is_file():
+        target = _file(home, rel)
+        name = target.name
+        overlay = rel.split('/')[1] in overlays
+        if overlay and name == '.no-bundled-skills':
+            continue
+        present = target.exists()
+        if reconnect and not existing and present:
+            raise ValueError(f'Existing file; cannot reconnect: {target}')
+        if action != 'install' and not present:
             raise ValueError(f'Missing or modified: {target}')
-        elif target.read_bytes() == payload:
-            owned.append(rel)
-        elif action != 'install' and target.name == 'config.yaml':
-            # Hermes rewrites this user-facing file as YAML. Do not interpret or merge it.
-            unverified_configs.append(rel)
+        if name == 'config.yaml' and present and rel not in old:
+            matches = False  # Existing host configs are private; never read, copy or replace them.
+            current = None
         else:
-            raise ValueError(f'Missing or modified: {target}')
-    plan = dict(target='Hermes profiles only', home=str(home), action=action, roles=roles, packs=packs, files=len(files),
-                version=__version__, distribution=receipt['distribution'], only=only,
-                unverified_configs=unverified_configs, reconnect=reconnect, linked=linked, changed=False)
-    if not apply or action == 'doctor' or (existing and action == 'install'):
+            current = target.read_bytes() if present else None
+            matches = current == payload
+        if rel in restore:
+            token = restore[rel]
+            if name in ('config.yaml', '.no-bundled-skills') or not re.fullmatch('[0-9a-f]{64}', token):
+                raise ValueError('Invalid rollback entry')
+            saved = _file(home, '.seap-backups/' + token).read_bytes()
+            if digest(saved) != token:
+                raise ValueError('Damaged rollback copy')
+            originals[rel] = saved
+        if action != 'install':
+            if not matches and name == 'config.yaml':
+                unverified.append(rel)
+            elif not matches and rel in old:
+                raise ValueError(f'Missing or modified: {target}')
+            elif not matches:
+                pending.append(rel + '.ToMerge')
+            elif rel in old:
+                remove.append(rel)
+            continue
+        if rel in old:
+            owned[rel] = old[rel]
+        if matches:
+            continue
+        if not present:
+            created[rel] = payload
+        elif force and name not in ('config.yaml', '.no-bundled-skills'):
+            replaced[rel] = current
+            restore.setdefault(rel, digest(current))
+        else:
+            if name == 'config.yaml':
+                unverified.append(rel)
+            side = rel + '.ToMerge'
+            pending.append(side)
+            if not _file(home, side).exists():
+                created[side] = payload
+            continue
+        owned[rel] = digest(payload)
+    receipt = dict(layout='native', version=__version__, distribution=stamp, **selection,
+                   sources={k: digest(v) for k, v in files.items()}, hashes=owned, restore=restore, overlays=overlays)
+    plan = dict(target='Hermes profiles only', home=str(home), action=action, **selection, files=len(files),
+                version=__version__, distribution=stamp, unverified_configs=unverified, reconnect=reconnect,
+                to_merge=pending, replace=list(replaced), create=list(created), remove=remove,
+                restore=list(originals) if action == 'uninstall' else [], changed=False)
+    if not apply or action == 'doctor':
         return plan
     if action == 'uninstall':
-        for rel in owned:
-            (home / rel).unlink()
+        for rel in remove:
+            if rel in originals:
+                _replace(home / rel, originals[rel])
+            else:
+                (home / rel).unlink()
         marker.unlink()
-        prune(home, owned)
+        prune(home, [r for r in remove if r.split('/')[1] not in overlays])
     else:
-        created = []
+        if not created and not replaced and receipt == existing:
+            return plan
+        written, swapped = [], []
         try:
-            home.mkdir(parents=True, exist_ok=True)
-            for rel, payload in files.items():
+            for rel, content in replaced.items():
+                backup = _file(home, '.seap-backups/' + digest(content))
+                if not backup.exists():
+                    backup.parent.mkdir(mode=0o700, exist_ok=True)
+                    with backup.open('xb') as stream:
+                        stream.write(content)
+                if backup.read_bytes() != content:
+                    raise ValueError('Cannot verify rollback copy')
+            for rel, payload in created.items():
                 target = home / rel
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with target.open('xb') as stream:
-                    created.append(rel)
+                    written.append(rel)
                     stream.write(payload)
-            with marker.open('x', encoding='utf-8') as stream:
-                created.append(MARK)
-                json.dump(receipt, stream, indent=2)
-        except OSError:
-            for rel in reversed(created):
+            for rel, content in replaced.items():
+                if _file(home, rel).read_bytes() != content:
+                    raise ValueError('Profile changed during installation')
+                _replace(home / rel, files[rel])
+                swapped.append(rel)
+            encoded = json.dumps(receipt, indent=2).encode()
+            if existing:
+                _replace(marker, encoded)
+            else:
+                with marker.open('xb') as stream:
+                    written.append(MARK)
+                    stream.write(encoded)
+        except (OSError, ValueError):
+            for rel in reversed(swapped):
+                _replace(home / rel, replaced[rel])
+            for rel in reversed(written):
                 (home / rel).unlink(missing_ok=True)
-            prune(home, created)
             raise
     return plan | {'changed': True}
+
+
+def _file(home, rel):
+    target = home / rel
+    for parent in target.parents:
+        if parent == home:
+            break
+        _directory(parent)
+    if plain(target).exists() and not target.is_file():
+        raise ValueError(f'Missing or modified: {target}')
+    return target
+
+
+def _replace(target, content):
+    from tempfile import NamedTemporaryFile
+    with NamedTemporaryFile(dir=target.parent, delete=False) as stream:
+        tmp = Path(stream.name)
+    try:
+        tmp.write_bytes(content)
+        tmp.replace(target)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def prune(home, files):

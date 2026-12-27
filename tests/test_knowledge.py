@@ -14,11 +14,13 @@ class Knowledge(unittest.TestCase):
                 home = Path(tmp) / packs[-1]
                 manage(home, 'install', packs=packs, apply=True)
                 def soul(role):
-                    return (home / 'profiles' / ('seap-' + role) / 'SOUL.md').read_text(encoding='utf8')
+                    return (home / 'profiles' / role / 'SOUL.md').read_text(encoding='utf8')
                 with self.subTest(packs=packs, role='orchestrator'):
                     text = soul('orchestrator')
                     self.assertIn('both authorized board tools and the installed board procedure', text)
-                    self.assertEqual('seap-kanban' in text, 'kanban' in packs)
+                    router = home / 'profiles/orchestrator/skills/seap-context'
+                    routes = (router / 'references/routes.md').read_text(encoding='utf8')
+                    self.assertEqual('seap-kanban' in routes, 'kanban' in packs)
                 with self.subTest(packs=packs, role='qa_engineer'):
                     self.assertIn('every tier L change', soul('qa_engineer'))
                 with self.subTest(packs=packs, role='documentation_engineer'):
@@ -44,9 +46,9 @@ class Knowledge(unittest.TestCase):
             manage(home, "install", apply=True)
             for role, anchor in decisions.items():
                 with self.subTest(role=role):
-                    body = (home / "profiles" / ("seap-" + role) / "SOUL.md").read_text(encoding="utf8")
+                    body = (home / "profiles" / role / "SOUL.md").read_text(encoding="utf8")
                     template = (HERMES / 'profiles' / role / 'SOUL.md').read_text(encoding='utf8').strip()
-                    self.assertIn(template, body)
+                    self.assertEqual(template, body.strip())
                     self.assertIn(anchor, body)
                     self.assertNotIn('## SEAP verification', template)
 
@@ -54,16 +56,16 @@ class Knowledge(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             manage(Path(tmp), 'install', apply=True)
             root = Path(tmp) / 'profiles'
-            qa = root / 'seap-qa_engineer'
+            qa = root / 'qa_engineer'
             self.assertIn('automated regression', (qa / 'SOUL.md').read_text(encoding='utf8'))
             self.assertIn('Ensure condition failed', (qa / 'skills/seap-qa/SKILL.md').read_text(encoding='utf8'))
             for role in ('coder', 'hard_coder', 'architect', 'reviewer', 'qa_engineer'):
-                skills = root / ('seap-' + role) / 'skills'
+                skills = root / role / 'skills'
                 routes = (skills / 'seap-context/references/routes.md').read_text(encoding='utf8')
                 for term in ('Niagara', 'UMG', 'Enhanced Input', 'StateTree', 'World Partition', 'DataTable'):
                     self.assertIn(term, routes)
             for role in ROLES:
-                self.assertIn('Handoff', (root / ('seap-' + role) / 'SOUL.md').read_text(encoding='utf8'))
+                self.assertIn('Handoff', (root / role / 'SOUL.md').read_text(encoding='utf8'))
 
     def test_catalog(self):
         data = tomllib.loads((HERMES / 'catalog.toml').read_text(encoding='utf8'))
@@ -83,7 +85,7 @@ class Knowledge(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / 'home'
             manage(home, 'install', roles=['coder'], apply=True)
-            profile = home / 'profiles/seap-coder'
+            profile = home / 'profiles/coder'
             config = json.loads((profile / 'config.yaml').read_text())
             self.assertEqual(config['skills']['auto_load'], ['seap-context'])
             index = profile / 'skills/seap-context/references/routes.md'
@@ -102,7 +104,7 @@ class Knowledge(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / 'team'
             manage(home, 'install', roles=['coder'], packs=['core'], apply=True)
-            routes = home / 'profiles/seap-coder/skills/seap-context/references/routes.md'
+            routes = home / 'profiles/coder/skills/seap-context/references/routes.md'
             self.assertTrue(routes.exists())
             text = routes.read_text(encoding='utf8')
             self.assertNotIn('seap-ue-', text)

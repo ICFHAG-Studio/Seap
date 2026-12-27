@@ -44,7 +44,7 @@ class Bundles(unittest.TestCase):
         self.assertFalse(self.home.exists())
         self.call('hermes', '--home', self.home, '--apply')
         for source in sources:
-            installed = self.home / 'profiles' / ('seap-' + source.parent.name) / 'SOUL.md'
+            installed = self.home / 'profiles' / source.parent.name / 'SOUL.md'
             self.assertTrue(installed.read_text(encoding='utf8').startswith(source.read_text(encoding='utf8')))
         self.assertFalse(list(self.project.iterdir()))
 
@@ -106,6 +106,48 @@ class Bundles(unittest.TestCase):
             self.assertFalse((self.project / '.seap').exists())
             self.assertEqual(blocker.read_text(), 'preserve')
 
+    def test_one_step_project(self):
+        (self.project / 'Game.uproject').write_text('{}')
+        compass = self.project / 'docs/task-compass.md'
+        compass.parent.mkdir()
+        compass.write_bytes(b'project')
+        command = [sys.executable, '-B', ROOT / 'install.py', self.project]
+        def launch(answer):
+            p = subprocess.run(command, input=answer, text=True, capture_output=True, cwd=self.project.parent)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            return p.stdout
+        self.assertIn('ToMerge', launch('n\n'))
+        self.assertFalse((self.project / '.seap').exists())
+        self.assertIn('Verified', launch('y\n'))
+        self.assertEqual(compass.read_bytes(), b'project')
+        self.assertTrue((self.project / '.seap/templates/Actor.h.in').exists())
+        self.assertTrue((compass.parent / 'task-compass.md.ToMerge').exists())
+        self.assertIn('Verified', launch(''))
+        self.call('unreal_project', 'uninstall', '--project', self.project, '--apply')
+        self.assertEqual(list(compass.parent.iterdir()), [compass])
+
+    def test_merge_templates(self):
+        (self.project / 'Game.uproject').write_text('{}')
+        compass = self.project / 'docs/task-compass.md'
+        compass.parent.mkdir()
+        compass.write_bytes(b'custom')
+        side = compass.with_name('task-compass.md.ToMerge')
+        args = ['--project', self.project]
+        preview = json.loads(self.call('unreal_project', *args))
+        self.assertFalse(side.exists())
+        self.assertIn('docs/task-compass.md.ToMerge', preview.get('to_merge', []))
+        self.call('unreal_project', *args, '--apply')
+        self.assertEqual(side.read_bytes(), (ROOT / 'docs/examples/task-compass.md').read_bytes())
+        self.assertEqual(compass.read_bytes(), b'custom')
+        side.write_bytes(b'work in progress')
+        self.call('unreal_project', *args, '--apply')
+        self.call('unreal_project', 'doctor', *args)
+        self.call('unreal_project', 'uninstall', *args, '--apply')
+        self.assertEqual(side.read_bytes(), b'work in progress')
+        self.call('unreal_project', *args, '--apply')
+        self.assertEqual(side.read_bytes(), b'work in progress')
+        self.assertFalse(list(self.project.rglob('*.ToMerge.ToMerge')))
+
     def test_existing_project(self):
         (self.project / 'Game.uproject').write_text('{}')
         compass = self.project / 'docs/task-compass.md'
@@ -161,9 +203,10 @@ class Bundles(unittest.TestCase):
                 args = ['--home', home]
                 self.call('hermes', *args, '--roles', 'orchestrator', *extra, '--apply')
                 self.call('hermes', 'doctor', *args)
-                profile = home / 'profiles/seap-orchestrator'
+                profile = home / 'profiles/orchestrator'
                 soul = (profile / 'SOUL.md').read_text(encoding='utf8')
-                self.assertEqual(set(re.findall(r'seap-kanban[-a-z]*', soul)), expected)
+                router = (profile / 'skills/seap-context/references/routes.md').read_text(encoding='utf8')
+                self.assertEqual(set(re.findall(r'seap-kanban[-a-z]*', router)), expected)
                 self.assertEqual({p.name for p in (profile / 'skills').glob('seap-kanban*')}, expected)
                 (profile / 'SOUL.md').write_text(soul + ' Use missing procedure.', encoding='utf8')
                 self.call('hermes', 'doctor', *args, code=2)

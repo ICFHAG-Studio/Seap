@@ -6,12 +6,27 @@ Local preview. See [installation](docs/install.md) and the [manual test checklis
 
 ### Added
 
+- Project settings guide, optional write routes and an inert `AGENTS.md.ToMerge` example. The one-command installer offers local Git exclusions without editing the shared ignore file.
+
+- One-command project installation with automatic adapter selection, verification and `.ToMerge` copies for manual comparison.
+
 - Project-owned settings, task routing and cooperative write reservations across linked checkouts.
 - Independent review and verification of one candidate against a pinned plan, including interactions between tasks.
 - Eleven [Hermes roles and their procedures](integrations/hermes/catalog.toml), with manual handoff when board permissions or procedures are unavailable.
 - [Unreal project templates and verification](docs/install/unreal.md#verification) and [offline submodule delivery](docs/install/submodule.md).
 
 ### Changed
+
+- Install role identities byte-for-byte. Keep team settings and optional board procedures in the context index. Separate restricted handoff review from source approval and verify Mass wave rejection before mutation.
+
+- New writing cards use isolated worktrees. Reuse is for the verified owning chain. Board guidance now covers repeated triage, replacement gates, stand handoff and post-landing checks. Project-specific permissions stay with the project.
+
+- The shared installer recognizes existing Hermes homes. Native role names replace prefixed profiles. Compare conflicts by default or back up and replace selected prompts and skills with `--force`. Use the original installer to remove legacy prefixed installations.
+
+- Breaking: routing requires seven Task Compass columns. Move paths, dependencies and resources out of `seap.toml` before updating. Keep the previous toolkit and project files together for rollback.
+
+- Rerun the same installer command for updates. Local Git rules keep comparison files visible.
+- Optional `workflow_review` provides manual, offline report feedback. It is independent of the editor pack.
 
 - New projects and profiles default to English for conversations and tasks. Existing settings are preserved.
 - Verification requires an independent `--approved-pin`. A replacement report cannot redefine the agreed checks.

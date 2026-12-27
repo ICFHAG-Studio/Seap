@@ -1,4 +1,4 @@
-"""Preview or apply an isolated SEAP installation for Hermes. No Unreal project files are written."""
+"""Preview or apply a SEAP installation for Hermes. No Unreal project files are written."""
 import argparse
 import json
 from pathlib import Path
@@ -22,6 +22,7 @@ def main():
     cli.add_argument('--reconnect', action='store_true', help='Use inspected residual folders without replacing files')
     cli.add_argument('--linked', action='store_true', help='Follow source skill directories during development')
     cli.add_argument('--apply', action='store_true', help='Write changes; preview by default')
+    cli.add_argument('--force', action='store_true', help='Back up and replace prompt and skill files, never existing host settings')
     args = cli.parse_args()
     try:
         print(json.dumps(manage(**vars(args)), indent=2))

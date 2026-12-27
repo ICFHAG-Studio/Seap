@@ -4,6 +4,7 @@ Start with the question you need answered. The [repository instructions](../AGEN
 
 - What does SEAP ship? [Overview and quick start](../README.md) and [changelog](../CHANGELOG.md).
 - How do I prepare a checkout? [Setup](setup.md) and [contribution checks](../CONTRIBUTING.md).
+- Which flags and limits should I change? [Project settings](../pipeline/defaults/README.md).
 - Where will an installer write? [Installation, inspection and removal](install.md).
 - How do I reserve work, review a candidate or verify evidence? [Workflow](workflow.md) and [handoff](handoff.md).
 - Which inputs do those checks expect? [Task compass](examples/task-compass.md), [verification plan](examples/plan.json) and [incomplete report](examples/report.json).

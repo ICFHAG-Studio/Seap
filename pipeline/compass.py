@@ -12,6 +12,9 @@ class Route:
     required: str
     area: str
     tags: tuple[str, ...]
+    paths: tuple[str, ...]
+    depends: tuple[str, ...]
+    resources: tuple[str, ...]
 
 
 def cells(line):
@@ -26,8 +29,8 @@ def parse(text):
     start = starts[0]
     base = ['Task domain', 'Required', 'Main Implementation area']
     header = cells(lines[start])
-    if header not in (base, base + ['Tags']) or not lines[start].endswith('|'):
-        raise ValueError('Invalid compass columns')
+    if header != base + ['Tags', 'Paths', 'Depends', 'Resources'] or not lines[start].endswith('|'):
+        raise ValueError('Expected seven compass columns: Task domain, Required, Main Implementation area, Tags, Paths, Depends, Resources')
     routes = []
     names = set()
     for i, line in enumerate(lines[start + 1:], start + 2):
@@ -44,19 +47,31 @@ def parse(text):
         if not all(fields[:3]) or domain.casefold() in names:
             raise ValueError(f'Missing data or duplicate domain at line {i}')
         names.add(domain.casefold())
-        tags = tuple(t.strip() for t in fields[3].split(',')) if fields[3:] and fields[3] else ()
-        if len(set(tags)) != len(tags) or any(not re.fullmatch('[a-z][a-z0-9_-]*', t) for t in tags):
-            raise ValueError(f'Invalid tags at line {i}')
-        routes.append(Route(domain, required, area, tags))
+        lists = [tuple(part.strip() for part in cell.split(',')) if cell else () for cell in fields[3:]]
+        tags, paths, depends, resources = lists
+        if any(len(set(items)) != len(items) or not all(items) for items in lists):
+            raise ValueError(f'Empty or duplicate entry at line {i}')
+        if any(not re.fullmatch('[a-z][a-z0-9_-]*', t) for t in tags + resources):
+            raise ValueError(f'Invalid tag or resource at line {i}')
+        from .flow import path_key
+        for path in paths:
+            path_key(path)
+        routes.append(Route(domain, required, area, tags, paths, depends, resources))
+    known = {row.domain for row in routes}
+    for row in routes:
+        if not set(row.depends) <= known or row.domain in row.depends:
+            raise ValueError(f'Invalid dependency for {row.domain}')
     if not routes:
         raise ValueError('No routes')
     return routes
 
 
-def compare(left, right):
+def compare(left, right, *, isolated=False):
     if not left or not right or any(not row.tags for row in (*left, *right)):
         return 'UNRESOLVED', []
     common = {t for r in left for t in r.tags} & {t for r in right for t in r.tags}
+    if isolated and common:
+        return 'REVIEW_OVERLAP', sorted(common)
     return ('WAIT' if common else 'NO_TAG_CONFLICT'), sorted(common)
 
 
@@ -65,6 +80,7 @@ def main():
     cli.add_argument('file', type=Path)
     cli.add_argument('--left', type=int, nargs='+')
     cli.add_argument('--right', type=int, nargs='+')
+    cli.add_argument('--isolated', action='store_true', help='Compare already isolated writers for landing review')
     args = cli.parse_args()
     try:
         rows = parse(args.file.read_text(encoding='utf-8-sig'))
@@ -77,9 +93,9 @@ def main():
     if not args.left or not args.right or any(i < 1 or i > len(rows) for i in args.left + args.right):
         cli.error('Select valid 1-based route numbers on both sides')
     left, right = [[rows[i - 1] for i in ids] for ids in (args.left, args.right)]
-    status, tags = compare(left, right)
+    status, tags = compare(left, right, isolated=args.isolated)
     print(json.dumps(dict(status=status, shared=tags, left=left, right=right), default=asdict))
-    return 0 if status == 'NO_TAG_CONFLICT' else 1
+    return 0 if status in ('NO_TAG_CONFLICT', 'REVIEW_OVERLAP') else 1
 
 
 if __name__ == '__main__':

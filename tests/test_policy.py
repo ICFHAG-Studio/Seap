@@ -98,6 +98,28 @@ class Policy(unittest.TestCase):
         self.git('worktree', 'add', '-q', '--detach', str(second))
         return second
 
+    def test_isolated_branches_share_slots_not_paths(self):
+        primary = self.root
+        second = self.linked_checkout(parallel=False)
+        args = ['--isolated', '--domains', 'Record import', '--paths', 'src/Import']
+        self.call('claim', 'a', *args, code=2, error='linked worktree')
+        self.root = second
+        self.call('claim', 'a', *args, code=2, error='named branch')
+        self.git('switch', '-qc', 'first')
+        first = json.loads(self.call('claim', 'a', *args, '--resources', 'build'))
+        self.call('claim', 'other', *args, code=2, error='WAIT')
+        self.call('claim', 'other', '--domains', 'Record export', '--paths', 'src/Export',
+                  code=2, error='checkout already reserved')
+        third = second.parent / 'third'
+        self.git('worktree', 'add', '-qb', 'second', str(third))
+        self.root = third
+        self.call('claim', 'b', *args, '--resources', 'build', code=2, error='repository resource build')
+        run = json.loads(self.call('claim', 'b', *args, '--resources', 'runtime'))
+        self.call('release', 'b', '--run', run['run'])
+        self.root = second
+        self.call('release', 'a', '--run', first['run'])
+        self.root = primary
+
     def test_shared_tag_without_resources(self):
         primary = self.root
         second = self.linked_checkout()
@@ -119,7 +141,7 @@ class Policy(unittest.TestCase):
 
     def test_shared_path_without_resources(self):
         primary = self.root
-        settings = primary / '.seap/seap.toml'
+        settings = primary / 'docs/task-compass.md'
         settings.write_bytes(settings.read_bytes().replace(b'src/Export', b'src/import/Details'))
         second = self.linked_checkout()
         args = ['--domains', 'Record export', '--paths', 'src/import/Details']
@@ -209,12 +231,12 @@ class Policy(unittest.TestCase):
                 self.assertFalse((self.root / '.seap/state/claims.db').exists())
         self.assertFalse((primary / '.git/seap-resources.db').exists())
 
-    def test_invalid_route_at_settings_load(self):
-        config = self.root / '.seap/seap.toml'
+    def test_invalid_route_at_claim(self):
+        config = self.root / 'docs/task-compass.md'
         initial = config.read_bytes()
         self.assertIn(b'src/Import', initial)
         config.write_bytes(initial.replace(b'src/Import', b'src/Import/'))
-        self.call('batch', '--tasks', 'a', '--ready', 'a', code=2)
+        self.call('claim', 'task', '--domains', 'Record import', '--paths', 'src/Import', code=2)
         config.write_bytes(initial)
         self.call('batch', '--tasks', 'a', '--ready', 'a')
 

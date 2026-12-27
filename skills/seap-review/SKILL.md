@@ -16,3 +16,9 @@ Does the regression test fail on the old path for the claimed reason? Can a skip
 Report severity, file and symbol, triggering state, action, expected and observed result, impact and smallest correction or test. Example: on a second possession, two handlers consume a single input. Show the duplicate event, not just two binding sites.
 
 Return APPROVE, REQUEST_CHANGES or BLOCKED with the reviewed pair, exclusions, evidence and next owner. Explicitly decide whether a small local S change requires QA. Require QA for runtime or cross-system changes. Supersede a rejected pin and review the resulting replacement independently. Approval is not permission to integrate.
+
+## Separate evidence from authority
+
+On a restricted review lane, inspect only the supplied artifact, acceptance contract and allowed evidence. If source control is forbidden, do not query it. Ask an authorized independent reviewer for the missing pair or diff; never substitute an artifact-only verdict for exact-revision approval. Reviewers do not implement the correction.
+
+Read the artifact before the author's explanation, then reconcile disagreements. On another pass reproduce the riskiest claim where allowed and challenge a supported failure or recovery sequence. Different reviewers can lead with different checks but each must cover the acceptance criteria. Distinguish a correctable defect from a missing prerequisite or a decision only the owner can make. A style preference is not a blocking defect.

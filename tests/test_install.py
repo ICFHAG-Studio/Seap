@@ -11,7 +11,7 @@ class Installation(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name) / 'test home'
-        self.role = self.home / 'profiles/seap-coder'
+        self.role = self.home / 'profiles/coder'
 
     def test_preview_and_install(self):
         manage(self.home, 'install')
@@ -20,7 +20,9 @@ class Installation(unittest.TestCase):
         self.assertEqual(len(list((self.home / 'profiles').iterdir())), 11)
         self.assertTrue((self.role / 'skills/.no-bundled-skills').exists())
         self.assertTrue((self.role / 'SOUL.md').is_file())
-        self.assertIn('Chat: en. Cards: en.', (self.role / 'SOUL.md').read_text(encoding='utf-8'))
+        routes = (self.role / 'skills/seap-context/references/routes.md').read_text(encoding='utf-8')
+        self.assertIn('card text in en', routes)
+        self.assertIn('Installed roles: architect, coder, dev_ops', routes)
         self.assertIn('seap-ue-build', (self.role / 'config.yaml').read_text())
         self.apply()
         self.apply('doctor')
@@ -30,16 +32,19 @@ class Installation(unittest.TestCase):
 
     def test_conflict_preflight(self):
         self.role.mkdir(parents=True)
-        with self.assertRaises(ValueError):
-            self.apply()
-        self.assertEqual(list((self.home / 'profiles').iterdir()), [self.role])
+        (self.role / 'SOUL.md').write_bytes(b'local')
+        self.apply(roles=['coder'])
+        self.assertEqual((self.role / 'SOUL.md').read_bytes(), b'local')
+        self.assertTrue((self.role / 'SOUL.md.ToMerge').exists())
 
     def test_preserve_runtime_and_refuse_drift(self):
         self.apply()
         soul = self.role / 'SOUL.md'
         original = soul.read_bytes()
         soul.write_text('local changes')
-        for op in ('install', 'uninstall', 'doctor'):
+        self.apply()
+        self.assertEqual(soul.read_text(), 'local changes')
+        for op in ('uninstall', 'doctor'):
             with self.assertRaises(ValueError):
                 self.apply(op)
         soul.write_bytes(original)
@@ -58,12 +63,12 @@ class Installation(unittest.TestCase):
         receipt = self.home / '.seap-install.json'
         original_receipt = receipt.read_bytes()
         plan = self.apply('doctor')
-        self.assertEqual(plan['unverified_configs'], ['profiles/seap-coder/config.yaml'])
+        self.assertEqual(plan['unverified_configs'], ['profiles/coder/config.yaml'])
         self.assertFalse(plan['changed'])
         self.assertEqual(config.read_bytes(), custom)
         self.assertEqual(receipt.read_bytes(), original_receipt)
-        with self.assertRaisesRegex(ValueError, 'Missing or modified'):
-            self.apply(**options)
+        self.apply(**options)
+        self.assertTrue((self.role / 'config.yaml.ToMerge').is_file())
 
     def test_uninstall_preserves_edited_config_and_removes_pristine_config(self):
         options = dict(packs=['core'], roles=['coder', 'reviewer'])
@@ -73,9 +78,9 @@ class Installation(unittest.TestCase):
         custom = b'model: [\r\n'
         config.write_bytes(custom)
         receipt = self.home / '.seap-install.json'
-        pristine = self.role.parent / 'seap-reviewer/config.yaml'
+        pristine = self.role.parent / 'reviewer/config.yaml'
         preview = manage(self.home, 'uninstall')
-        self.assertEqual(preview['unverified_configs'], ['profiles/seap-coder/config.yaml'])
+        self.assertEqual(preview['unverified_configs'], ['profiles/coder/config.yaml'])
         self.assertFalse(preview['changed'])
         self.assertTrue(receipt.is_file())
         self.assertTrue(pristine.is_file())
@@ -92,7 +97,7 @@ class Installation(unittest.TestCase):
 
     def test_generated_profiles_opt_out_of_background_review(self):
         self.apply(packs=['core'], roles=['coder', 'reviewer'])
-        for role in ('seap-coder', 'seap-reviewer'):
+        for role in ('coder', 'reviewer'):
             config = json.loads((self.role.parent / role / 'config.yaml').read_bytes())
             self.assertIs(config.get('auxiliary', {}).get('background_review', {}).get('enabled'), False)
         self.assertFalse((self.home / 'config.yaml').exists())
@@ -141,7 +146,7 @@ class Installation(unittest.TestCase):
     def test_minimal(self):
         self.apply(packs=['core'], roles=['coder'])
         self.assertNotIn('seap-ue', (self.role / 'config.yaml').read_text())
-        self.assertFalse((self.role.parent / 'seap-reviewer').exists())
+        self.assertFalse((self.role.parent / 'reviewer').exists())
 
     def test_bad_selection(self):
         for packs in (['mail'], ['../elsewhere']):
