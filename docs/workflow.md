@@ -69,12 +69,23 @@ The [Hermes defaults](../integrations/hermes/providers.toml) select `native` for
 
 ### Read-only provider preflight
 
-From the SEAP checkout with Python 3.11 or newer, set `ROOT` to the verified absolute project root as in the [preflight example](#read-only-preflight-example). Without installing or initializing anything, inspect the JSON output for each area's `value`, `source`, `status` and `action`:
+Run from an approved SEAP controller checkout that supports `providers`, with Python 3.11 or newer. Revision `b09c8de` does not support this command. Set `ROOT` to the verified absolute project root as in the [preflight example](#read-only-preflight-example). Without installing or initializing anything, inspect the JSON output for each area's `value`, `source`, `status` and `action`.
+
+**Without a harness** (omit the flag and leave the top-level `harness` unset in `.seap/providers.toml`):
 
 ```sh
 python -B -m pipeline --project "$ROOT" providers
 python -B -m pipeline --project "$ROOT" providers --check delegation
 ```
+
+**With the Hermes harness** (put `--harness hermes` before the subcommand):
+
+```sh
+python -B -m pipeline --project "$ROOT" --harness hermes providers --check delegation
+python -B -m pipeline --project "$ROOT" --harness hermes providers --check task_management
+```
+
+For example, if the project file sets only `task_management = "seap"` in `[providers]` and leaves `harness` unset, the delegation check returns `0` (`seap`, `MANUAL`) without the flag and `1` (`native`, `BLOCKED`) with it. Task management stays `seap` / `MANUAL` and its own check returns `0` with either selection. Omitting the flag does not disable a harness set in the project file.
 
 `providers --check AREA` reports all four areas but returns `0` for `MANUAL` or `AVAILABLE` in the named area, `1` for `BLOCKED`, and `2` for invalid arguments, configuration or paths. Without `--check`, a valid report returns `0` even if it contains blocked areas. On `1`, read the suggested action and do not substitute a route implicitly. On `2`, read the error and resolve it with the project owner before proceeding.
 
@@ -140,6 +151,13 @@ For a new writing card, `workspace ordinary` recommends an isolated worktree, ne
 2. Stop writers. Run `python -m pipeline --project PATH pin PLAN.json` on the clean candidate. Review the complete diff. Store the approved plan and fingerprint independently of the report writer. The fingerprint binds the plan, Git pair, toolkit and effective settings.
 3. Adapt the [report](examples/report.json). Replace the synthetic plan hashes with the approved fingerprint. Observe the runtime, target and artifact SHA-256 from the build, then independently identify the artifact loaded for QA. Do not copy expected values as observations. Keep logs, environment and failed attempts in the [handoff](handoff.md). List blocking runtime failures in `incidents` or use `[]` if none. A correctly identified failed build needs no artifact or QA. A confirmed failure still counts when other results are incomplete.
 4. Run `python -m pipeline --project PATH verify --plan PLAN.json --report REPORT.json --approved-pin RECORDED_PIN`. Supply the independently recorded fingerprint. A new candidate, plan, configuration or toolkit requires fresh approval and evidence.
+
+Use the same harness selection for [preflight](#read-only-provider-preflight), `pin` and `verify`. If no harness was selected, leave it unset in the project file and omit the flag throughout. If you selected Hermes via the CLI, use the same global flag before both subcommands. From the same approved controller checkout, use the preflight `ROOT` and replace `RECORDED_PIN` with the independently recorded fingerprint:
+
+```sh
+python -B -m pipeline --project "$ROOT" --harness hermes pin PLAN.json
+python -B -m pipeline --project "$ROOT" --harness hermes verify --plan PLAN.json --report REPORT.json --approved-pin RECORDED_PIN
+```
 
 In the example, `Import` and `Export` both pass, but `ImportThenExport` is missing. The outcome is **NOT RUN**, not **PASS**. Observed failures yield **FAIL** and mismatched prerequisites yield **BLOCKED**. Invalid inputs or a dirty checkout are command errors. Only complete, consistent passing evidence returns zero.
 
