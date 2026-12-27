@@ -125,20 +125,22 @@ def print_plan(action, plan, show_diff):
             print(entry.diff, end='')
 
 
-def finish_exclusions(update, args, *, confirmed=False):
+def finish_exclusions(update, args, *, confirmed_plan=None):
     git_id, engine, plan, finish = update.exclusions_completion()
     print('PENDING_EXCLUSIONS: finish the initial local Git exclusions.')
     if args.no_local_ignore:
         print('Local exclusions not changed; rerun without --no-local-ignore to finish.')
         return
     ignore = exclusions(update.root, pending=git_id)
+    if confirmed_plan is not None and ignore != confirmed_plan:
+        raise ValueError('Local exclusions changed; preview again')
     if ignore:
         print('refresh .git/info/exclude (keep .ToMerge visible):', *ignore.missing)
     if args.preview or args.diff:
         return
-    if not (confirmed or args.apply or confirm('Finish local Git exclusions?')):
+    if not (confirmed_plan is not None or args.apply or confirm('Finish local Git exclusions?')):
         return
-    update.check()
+    update.check(pending_exclusions=True)
     if engine.preview().seal != plan.seal or exclusions(update.root, pending=git_id) != ignore:
         raise ValueError('Project or local exclusions changed; preview again')
     if ignore:
@@ -157,6 +159,7 @@ def install_project(root, args):
     update = ProjectUpdate(root)
     print(f"{'Unreal' if update.unreal else 'Generic'} project: {root}")
     if update.engine.interrupted():
+        update.check_recovery_toolkit()
         print('RECOVER: an interrupted transaction must be checked before a new preview.')
         if args.preview or args.diff:
             return 1
@@ -184,7 +187,7 @@ def install_project(root, args):
     if args.continue_update or args.abort:
         raise ValueError('No pending update session')
     plan = update.inspect()
-    if update.record is not None and 'pending_excludes' in update.record:
+    if update.action == 'PENDING_EXCLUSIONS':
         return finish_exclusions(update, args)
     print_plan(update.action, plan, args.diff)
     if update.action == 'INSTALL':
@@ -216,7 +219,7 @@ def install_project(root, args):
         show_conflicts(result)
         return 1
     if ignore:
-        finish_exclusions(update, args, confirmed=True)
+        finish_exclusions(update, args, confirmed_plan=ignore)
     print('Verified project settings. Compare any .ToMerge files manually.')
 
 

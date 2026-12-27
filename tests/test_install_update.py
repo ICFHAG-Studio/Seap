@@ -34,6 +34,137 @@ class InstallUpdate(unittest.TestCase):
         return {p.relative_to(self.project).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns) if p.is_file() else None
                 for p in self.project.rglob('*')}
 
+    def interrupt_exclusions(self, *, unreal=False, after_append=False):
+        if unreal:
+            (self.project / 'Game.uproject').write_bytes(b'{}')
+        subprocess.run(['git', 'init', '-q', self.project], check=True)
+        exclude = self.project / '.git/info/exclude'
+        exclude.parent.mkdir(exist_ok=True)
+        exclude.write_bytes(b'# unrelated\n/private/\n')
+        launcher = self.toolkit / 'interrupt_exclusions.py'
+        launcher.write_text(
+            'import os, sys\nimport install\n'
+            'after = sys.argv.pop() == "after"\n'
+            'original = install.append_exclusions\n'
+            'def interrupt(plan):\n'
+            '    if after:\n        original(plan)\n'
+            '    os._exit(42)\n'
+            'install.append_exclusions = interrupt\ninstall.main()\n',
+            encoding='utf-8')
+        result = subprocess.run([sys.executable, '-B', launcher, self.project, '--apply',
+                                 'after' if after_append else 'before'], cwd=self.root, capture_output=True)
+        self.assertEqual(result.returncode, 42, (result.stdout, result.stderr))
+        name = 'unreal-install.json' if unreal else 'project-install.json'
+        self.assertIn('pending_excludes', json.loads((self.project / '.seap' / name).read_bytes()))
+        return exclude
+
+    def test_pending_exclusions_rejects_changed_toolkit_before_validation_or_write(self):
+        exclude = self.interrupt_exclusions()
+        defaults = self.toolkit / 'pipeline/defaults/features.toml'
+        original = defaults.read_bytes()
+        self.assertIn('PENDING_EXCLUSIONS', self.run_install('--preview'))
+        for changed in (original.replace(b'parallel_writes', b'new_required_flag'),
+                        original + b'\n# compatible fingerprint change\n'):
+            with self.subTest(changed=changed):
+                self.assertNotEqual(changed, original)
+                defaults.write_bytes(changed)
+                before = self.tree()
+                for args in (('--apply',), ('--preview',), ('--diff',), (), ('--no-local-ignore', '--apply')):
+                    with self.subTest(args=args):
+                        out = self.run_install(*args, code=2)
+                        self.assertEqual(self.tree(), before)
+                        self.assertIn('matching toolkit', out)
+                        self.assertNotIn('Invalid features settings', out)
+                        self.assertNotIn('Finish local Git exclusions?', out)
+        defaults.write_bytes(original)
+        self.assertIn('Local Git exclusions complete', self.run_install('--apply'))
+        self.assertIn(b'/.seap/**', exclude.read_bytes())
+        self.assertIn('NO_OP', self.run_install())
+
+    def test_pending_exclusions_validates_live_inputs_without_writing(self):
+        self.interrupt_exclusions()
+        for name, bad, error in (('.seap/features.toml', b'[features]\n', 'Invalid features settings'),
+                                 ('docs/task-compass.md', b'not a compass', 'Invalid docs/task-compass.md')):
+            with self.subTest(name=name):
+                path = self.project / name
+                original = path.read_bytes()
+                path.write_bytes(bad)
+                before = self.tree()
+                for args in (('--preview',), ('--diff',), ('--apply',), ()):
+                    out = self.run_install(*args, code=2)
+                    self.assertIn(error, out)
+                    self.assertNotIn('Finish local Git exclusions?', out)
+                    self.assertEqual(self.tree(), before)
+                path.write_bytes(original)
+        features = self.project / '.seap/features.toml'
+        edited = features.read_bytes().replace(b'parallel_writes = true', b'parallel_writes = false')
+        features.write_bytes(edited)
+        self.assertIn('PENDING_EXCLUSIONS', self.run_install('--diff'))
+        self.assertIn('Local Git exclusions complete', self.run_install(answer='y\n'))
+        self.assertEqual(features.read_bytes(), edited)
+        self.assertIn('NO_OP', self.run_install())
+
+    def test_unreal_doctor_reports_pending_exclusions_after_append_until_receipt_completes(self):
+        exclude = self.interrupt_exclusions(unreal=True, after_append=True)
+        already_written = exclude.read_bytes(), exclude.stat().st_mtime_ns
+        self.assertIn(b'/.seap/**', already_written[0])
+        # Doctor and the opt-out do not need Git metadata to be accessible.
+        git = self.project / '.git'
+        git.rename(self.root / 'saved-git')
+        before = self.tree()
+        report = self.unreal_tool('doctor', '--apply')
+        self.assertEqual(report['status'], 'PENDING_EXCLUSIONS')
+        self.assertIn('install.py PROJECT --preview', report['next_step'])
+        self.assertIn('matching toolkit', report['next_step'])
+        self.assertFalse(report['changed'])
+        self.assertIn('PENDING_EXCLUSIONS', self.run_install('--apply', '--no-local-ignore'))
+        self.assertIn('private Git directory missing', self.run_install('--preview', code=2))
+        self.assertEqual(self.tree(), before)
+        for name, bad, error in (('.seap/features.toml', b'[features]\n', 'Invalid features settings'),
+                                 ('docs/task-compass.md', b'not a compass', 'Invalid docs/task-compass.md')):
+            path = self.project / name
+            original = path.read_bytes()
+            path.write_bytes(bad)
+            snapshot = self.tree()
+            self.assertIn(error, self.unreal_tool('doctor', code=2))
+            self.assertEqual(self.tree(), snapshot)
+            path.write_bytes(original)
+        (self.root / 'saved-git').rename(git)
+        self.assertIn('Local Git exclusions complete', self.run_install('--apply'))
+        self.assertEqual((exclude.read_bytes(), exclude.stat().st_mtime_ns), already_written)
+        self.assertNotIn('status', self.unreal_tool('doctor'))
+        self.assertIn('NO_OP', self.run_install())
+
+    def test_pending_exclusions_rechecks_project_and_git_plan_after_prompt(self):
+        exclude = self.interrupt_exclusions()
+        features = self.project / '.seap/features.toml'
+        defaults = self.toolkit / 'pipeline/defaults/features.toml'
+        launcher = self.toolkit / 'drift_exclusions.py'
+        launcher.write_text(
+            'import builtins, sys\nfrom pathlib import Path\nimport install\n'
+            'path = Path(sys.argv.pop())\n'
+            'def confirm(prompt):\n'
+            '    assert "Finish local Git exclusions?" in prompt\n'
+            '    path.write_bytes(path.read_bytes() + b"\\n# drift\\n")\n'
+            '    print(prompt)\n    return "y"\n'
+            'builtins.input = confirm\nraise SystemExit(install.main())\n', encoding='utf-8')
+        for path, error in ((features, 'Project or local exclusions changed'),
+                            (exclude, 'Project or local exclusions changed'),
+                            (defaults, 'matching toolkit')):
+            with self.subTest(path=path.name):
+                original = path.read_bytes()
+                before = self.tree()
+                result = subprocess.run([sys.executable, '-B', launcher, self.project, path],
+                                        cwd=self.root, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))
+                self.assertIn('Finish local Git exclusions?', result.stdout)
+                self.assertIn(error, result.stderr)
+                self.assertEqual(path.read_bytes(), original + b'\n# drift\n')
+                if path.is_relative_to(self.project):
+                    before[path.relative_to(self.project).as_posix()] = (path.read_bytes(), path.stat().st_mtime_ns)
+                self.assertEqual(self.tree(), before)
+                path.write_bytes(original)
+
     def test_generic_install_refuse_noop_and_update_twice(self):
         source = self.toolkit / 'pipeline/defaults/README.md'
         source.write_bytes(b'first\ngap\nkeep\nlast\n')
@@ -62,12 +193,12 @@ class InstallUpdate(unittest.TestCase):
         self.assertIn('NO_OP', self.run_install('--apply'))
         self.assertEqual(self.tree(), before)
 
-    def unreal_tool(self, action, *args):
+    def unreal_tool(self, action, *args, code=0):
         command = [sys.executable, '-B', self.toolkit / 'installers/install_unreal_project.py',
                    action, '--project', self.project, *args]
         result = subprocess.run(command, cwd=self.root, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        return json.loads(result.stdout) if code == 0 else result.stderr
 
     def test_unreal_doctor_rejects_invalid_unowned_compass(self):
         (self.project / 'Game.uproject').write_bytes(b'{}')

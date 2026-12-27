@@ -19,6 +19,8 @@ For a pinned first install, the dedicated adapter supports the [reviewed fingerp
 
 Use `doctor` and `uninstall` from the checkout matching the current receipt; resolve pending or interrupted updates with `install.py` first. `doctor` inspects delivery and reports ownership drift; it is not an engine check. For transactional receipts, it validates the project settings and requires `docs/task-compass.md` to exist and parse, even if the compass is not installer-owned. Legacy receipts do not get this compass parse check. The project uninstaller does not remove local Git exclusions. For an earlier installation, keep the corresponding receipt, update state and toolkit with its backup.
 
+For a valid transactional receipt with unfinished exclusions, `doctor` reports `status: PENDING_EXCLUSIONS` in JSON and points to `install.py PROJECT --preview` from the matching toolkit. This read-only diagnosis can exit successfully without checking Git; it does not complete the step.
+
 Stop workers and release all claims first. Preview uninstall with the same project path; add `--apply` only after inspecting the list of managed and preserved files. Removal deletes unchanged installer-owned files, the receipt and its base ledger. It preserves edits and pre-existing files; this can include suggestions, but unchanged installer-owned suggestions can be removed. Local workflow state and its ignore rule are retained when state exists. To roll back, restore the matching pre-update backup; do not erase `.seap` to force a reinstall.
 
 ## Verification

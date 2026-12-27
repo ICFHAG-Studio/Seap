@@ -97,6 +97,12 @@ def _receipt_bytes(record):
     return (json.dumps(record, sort_keys=True, indent=2) + '\n').encode('utf-8')
 
 
+def _check_exclusions_toolkit(expected, actual):
+    if expected != actual:
+        raise ValueError('PENDING_EXCLUSIONS: use the matching toolkit '
+                         f'({expected}) and run install.py PROJECT --preview')
+
+
 def _no_claims(project):
     state = plain(plain(project / '.seap') / 'state')
     db = plain(state / 'claims.db')
@@ -153,6 +159,10 @@ class ProjectUpdate:
         self.local = self.engine.inputs()
         raw = self.local[self.receipt]
         self.record = _receipt(raw, self.sources) if raw is not None else None
+        if self.record is not None and 'pending_excludes' in self.record:
+            _check_exclusions_toolkit(self.record['distribution'], self.stamp)
+            self.action = 'PENDING_EXCLUSIONS'
+            return None  # The installer inspects the receipt-only completion plan, not an update.
         if self.record is not None and self.record.get('format') == 2:
             self.engine.verify_bases(required=True)
         initial, legacy = {}, None
@@ -198,11 +208,14 @@ class ProjectUpdate:
         except ValueError as exc:
             raise ValueError(f'Invalid {COMPASS}: {exc}') from exc
 
-    def check(self):
+    def check(self, *, pending_exclusions=False):
         if _project_target(self.root) != self.target:
             raise ValueError('Project descriptor changed; preview again')
         self._check_kind()
-        distribution(self.stamp)
+        if pending_exclusions:
+            _check_exclusions_toolkit(self.stamp, distribution())
+        else:
+            distribution(self.stamp)
         _no_claims(self.root)
 
     def prepare_receipt(self, files, *, pending_excludes=None):
@@ -232,15 +245,25 @@ class ProjectUpdate:
         record = _receipt(raw, self.sources)
         if 'pending_excludes' not in record:
             raise ValueError('Local exclusions are no longer pending; preview again')
+        _check_exclusions_toolkit(record['distribution'], self.stamp)
         engine.verify_bases(required=True)
+        self._validate(local)
         plan = engine.preview(expected_inputs=local)
 
         def finish(files):
-            self.check()
+            self.check(pending_exclusions=True)
             self._validate(files)
             return _receipt_bytes({k: v for k, v in record.items() if k != 'pending_excludes'})
 
         return record['pending_excludes'], engine, plan, finish
+
+    def check_recovery_toolkit(self):
+        # A receipt can already be committed while its journal still exists.
+        raw = self.engine.inputs()[self.receipt]
+        if raw is not None:
+            record = _receipt(raw, self.sources)
+            if 'pending_excludes' in record:
+                _check_exclusions_toolkit(record['distribution'], self.stamp)
 
 
 def manage(project, action, apply=False, expect_distribution=None):
@@ -267,6 +290,8 @@ def manage(project, action, apply=False, expect_distribution=None):
     names = set(UNREAL)
     if raw is not None:
         record = _receipt(raw, sources)
+        if action == 'doctor' and 'pending_excludes' in record:
+            _check_exclusions_toolkit(record['distribution'], stamp)
         engine.verify_bases(required=record.get('format') == 2 and action != 'uninstall')
         owned = record['files']
         if record['distribution'] != stamp or any(_text_digest(templates[k]) != v for k, v in owned.items()):
@@ -301,6 +326,9 @@ def manage(project, action, apply=False, expect_distribution=None):
                 distribution=stamp, customized=sorted(changed),
                 engine=json.loads(descriptor.decode('utf-8-sig')).get('EngineAssociation'),
                 to_merge=sorted(suggestions), managed=managed, preserved=sorted(names - set(managed)), changed=False)
+    if action == 'doctor' and 'pending_excludes' in record:
+        plan.update(status='PENDING_EXCLUSIONS',
+                    next_step='Run install.py PROJECT --preview from the matching toolkit')
     if not apply or action == 'doctor' or (raw is not None and action == 'install'):
         return plan
     if action == 'uninstall':
