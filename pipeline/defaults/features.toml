@@ -1,5 +1,5 @@
 [features]
-parallel_writes = false
+parallel_writes = true
 build_batching = true
 editor_integration = false
 workflow_review = false

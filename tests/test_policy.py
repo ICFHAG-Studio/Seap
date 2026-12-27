@@ -85,9 +85,9 @@ class Policy(unittest.TestCase):
         self.call('release', 'task', '--run', receipt['run'])
 
     def linked_checkout(self, *, parallel=True):
-        if parallel:
+        if not parallel:
             flags = self.root / '.seap/features.toml'
-            flags.write_bytes(flags.read_bytes().replace(b'parallel_writes = false', b'parallel_writes = true'))
+            flags.write_bytes(flags.read_bytes().replace(b'parallel_writes = true', b'parallel_writes = false'))
         self.git('init', '-q')
         self.git('config', 'core.autocrlf', 'false')
         self.git('add', '.')
@@ -157,6 +157,11 @@ class Policy(unittest.TestCase):
     def test_shared_capacity_without_resources(self):
         primary = self.root
         second = self.linked_checkout(parallel=False)
+        flags = primary / '.seap/features.toml'
+        existing = flags.read_bytes() + b'\n# Keep the project setting.\n'
+        flags.write_bytes(existing)
+        self.call('init', '--apply')
+        self.assertEqual(flags.read_bytes(), existing)
         run = json.loads(self.call('claim', 'a', '--domains', 'Record import',
                                    '--paths', 'src/Import'))['run']
         other = ['claim', 'b', '--domains', 'Record export', '--paths', 'src/Export']
