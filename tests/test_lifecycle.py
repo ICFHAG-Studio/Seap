@@ -1,6 +1,8 @@
 import json
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from pipeline import project, hermes, flow
@@ -20,8 +22,7 @@ class Lifecycle(unittest.TestCase):
         state.mkdir()
         db = state / 'claims.db'
         flow.reserve(db, 'worker', ['camera'], ['Source'], [], 1)
-        with self.assertRaises(ValueError):
-            project.manage(self.root, 'uninstall', True)
+        self.assert_uninstall_blocked('release active claims')
         flow.release(db, 'worker')
         flags = config / 'features.toml'
         flags.write_bytes(flags.read_bytes().replace(b'build_batching = true', b'build_batching = false'))
@@ -29,6 +30,30 @@ class Lifecycle(unittest.TestCase):
         project.manage(self.root, 'uninstall', True)
         self.assertTrue(flags.is_file())
         self.assertTrue((config / '.gitignore').is_file())
+
+    def assert_uninstall_blocked(self, reason):
+        def snapshot():
+            return {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
+
+        before = snapshot()
+        for apply in (False, True):
+            with self.assertRaisesRegex(ValueError, reason):
+                project.manage(self.root, 'uninstall', apply)
+            self.assertEqual(snapshot(), before)
+
+    def test_uninstall_refuses_uninspectable_claims(self):
+        (self.root / 'Game.uproject').write_text('{}')
+        project.manage(self.root, 'install', True)
+        db = self.root / '.seap/state/claims.db'
+        db.parent.mkdir()
+        for contents in (b'', b'not a SQLite database' * 20):
+            with self.subTest(size=len(contents)):
+                db.write_bytes(contents)
+                self.assert_uninstall_blocked('Cannot inspect local claims')
+        db.unlink()
+        with closing(sqlite3.connect(db)) as con:
+            con.execute('CREATE TABLE unrelated (id INTEGER)')
+        self.assert_uninstall_blocked('Cannot inspect local claims')
 
     def test_select_reconnect(self):
         options = dict(roles=['coder'], packs=['core','unreal'], only=['seap-ue-build'])

@@ -4,8 +4,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
+from threading import Barrier
+from unittest.mock import patch
+
+from pipeline import flow
 
 
 class Policy(unittest.TestCase):
@@ -119,6 +124,78 @@ class Policy(unittest.TestCase):
         self.root = second
         self.call('release', 'a', '--run', first['run'])
         self.root = primary
+
+    def test_concurrent_first_claims_share_one_slot(self):
+        second = self.linked_checkout()
+        third = second.parent / 'third'
+        self.git('worktree', 'add', '-qb', 'third', str(third))
+        shared = self.root / '.git/seap-resources.db'
+        dbs = [root / '.seap/state/claims.db' for root in (second, third)]
+        self.assertFalse(any(db.exists() for db in [shared, *dbs]))
+        for db in dbs:
+            db.parent.mkdir()
+        barrier = Barrier(2, timeout=10)
+        attach = flow.attach
+
+        def synchronized_attach(con, path):
+            attach(con, path)
+            barrier.wait()
+
+        def claim(i):
+            try:
+                flow.reserve(dbs[i], f'writer{i}', ['import'], ['src/Import'], ['build'], 3,
+                             run=f'run{i}', shared=shared, isolated=[f'checkout:{i}'])
+            except ValueError as exc:
+                self.assertIn('WAIT: repository resource build', str(exc))
+                return False
+            return True
+
+        with patch.object(flow, 'attach', side_effect=synchronized_attach), ThreadPoolExecutor(2) as workers:
+            results = list(workers.map(claim, range(2)))
+        self.assertEqual(results.count(True), 1)
+        winner = results.index(True)
+        with closing(sqlite3.connect(shared)) as con:
+            self.assertEqual(con.execute('SELECT name, run FROM slots').fetchall(), [('build', f'run{winner}')])
+            self.assertEqual(con.execute('SELECT owner, run FROM active_claims').fetchall(),
+                             [(f'writer{winner}', f'run{winner}')])
+        for i, db in enumerate(dbs):
+            with closing(sqlite3.connect(db)) as con:
+                self.assertEqual(con.execute('SELECT owner FROM claims').fetchall(),
+                                 [(f'writer{i}',)] if i == winner else [])
+        flow.release(dbs[winner], f'writer{winner}', f'run{winner}', shared)
+
+    def test_first_claim_rolls_back_after_all_inserts(self):
+        db = self.root / 'local.db'
+        shared = self.root / 'shared.db'
+        connect = sqlite3.connect
+
+        class FailAfterReceipt(sqlite3.Connection):
+            def execute(self, sql, *args):
+                cursor = super().execute(sql, *args)
+                if sql.startswith('INSERT INTO claims '):
+                    raise sqlite3.OperationalError('injected after receipt write')
+                return cursor
+
+        with patch.object(sqlite3, 'connect', side_effect=lambda db: connect(db, factory=FailAfterReceipt)):
+            with self.assertRaisesRegex(sqlite3.OperationalError, 'injected after receipt write'):
+                flow.reserve(db, 'writer', ['import'], ['src/Import'], ['build', 'runtime'], 3,
+                             run='first', shared=shared)
+        for path, tables in ((db, ('claims',)), (shared, ('active_claims', 'slots'))):
+            with closing(connect(path.as_uri() + '?mode=ro', uri=True)) as con:
+                for table in tables:
+                    self.assertEqual(con.execute(f'SELECT * FROM {table}').fetchall(), [])
+        flow.reserve(db, 'writer', ['import'], ['src/Import'], ['build', 'runtime'], 3, run='retry', shared=shared)
+        flow.release(db, 'writer', 'retry', shared)
+
+    def test_reserve_does_not_repair_partial_shared_schema(self):
+        db = self.root / 'local.db'
+        shared = self.root / 'shared.db'
+        with closing(sqlite3.connect(shared)) as con:
+            con.execute('CREATE TABLE slots (name TEXT PRIMARY KEY, run TEXT)')
+        before = shared.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'Invalid claim registry schema: repository.active_claims'):
+            flow.reserve(db, 'writer', ['import'], ['src/Import'], ['build'], 3, run='first', shared=shared)
+        self.assertEqual(shared.read_bytes(), before)
 
     def test_shared_tag_without_resources(self):
         primary = self.root

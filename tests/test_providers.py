@@ -158,8 +158,8 @@ class Providers(unittest.TestCase):
                 cursor = super().execute(sql, *args)
                 if sql == 'BEGIN IMMEDIATE':
                     locks.append(sql)
-                    # Change the file at lock acquisition, without relying on scheduler timing.
-                    self.config('[providers]\nworkspace = "native"\n')
+                    if len(locks) == 2:
+                        self.config('[providers]\nworkspace = "native"\n')
                 return cursor
 
         argv = ['pipeline', '--project', str(self.project), *runtime]
@@ -167,7 +167,7 @@ class Providers(unittest.TestCase):
                 patch.object(sys, 'argv', argv), redirect_stdout(StringIO()) as output:
             code = cli.main()
 
-        self.assertEqual(locks, ['BEGIN IMMEDIATE'])
+        self.assertEqual(locks, ['BEGIN IMMEDIATE'] * 2)
         with closing(connect(self.override.parent / 'state/claims.db')) as local, \
                 closing(connect(self.project / '.git/seap-resources.db')) as shared:
             self.assertEqual(local.execute('SELECT owner FROM claims ORDER BY owner').fetchall(), [('first',)])
@@ -185,6 +185,53 @@ class Providers(unittest.TestCase):
                              [('build', first), ('runtime', second)])
         self.call('release', 'second', '--run', second)
         self.call('release', 'first', '--run', first)
+
+    def test_blocked_first_unreal_claim_allows_uninstall_preview(self):
+        (self.project / 'Fixture.uproject').write_text('{}', encoding='utf-8')
+        installer = [sys.executable, '-B', 'installers/install_unreal_project.py']
+
+        def install(*args):
+            return subprocess.run([*installer, *args, '--project', str(self.project)],
+                                  capture_output=True, text=True, timeout=30)
+
+        result = install('--apply')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.init_git()
+        local = self.override.parent / 'state/claims.db'
+        shared = self.project / '.git/seap-resources.db'
+        self.assertFalse(local.exists() or shared.exists())
+        claim = ('claim', 'writer', '--domains', 'Record import', '--paths', 'src/Input', '--resources', 'build')
+        connect = sqlite3.connect
+        locks = []
+
+        class SwitchOnGrantLock(sqlite3.Connection):
+            def execute(con, sql, *args):
+                cursor = super().execute(sql, *args)
+                if sql == 'BEGIN IMMEDIATE':
+                    locks.append(sql)
+                    if len(locks) == 2:
+                        self.config('[providers]\nworkspace = "native"\n')
+                return cursor
+
+        argv = ['pipeline', '--project', str(self.project), *claim]
+        with patch.object(sqlite3, 'connect', side_effect=lambda db: connect(db, factory=SwitchOnGrantLock)), \
+                patch.object(sys, 'argv', argv), redirect_stdout(StringIO()) as output:
+            self.assertEqual(cli.main(), 1)
+        self.assertEqual(json.loads(output.getvalue())['status'], 'BLOCKED')
+        result = install('uninstall')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(json.loads(result.stdout)['changed'])
+        self.assertEqual(locks, ['BEGIN IMMEDIATE'] * 2)
+        for db, tables in ((local, ['claims']), (shared, ['active_claims', 'slots'])):
+            with closing(connect(db.as_uri() + '?mode=ro', uri=True)) as con:
+                self.assertEqual(con.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").fetchall(),
+                                 [(table,) for table in tables])
+                for table in tables:
+                    self.assertEqual(con.execute(f'SELECT * FROM {table}').fetchall(), [])
+
+        self.config('[providers]\nworkspace = "seap"\n')
+        run = json.loads(self.call(*claim))['run']
+        self.call('release', 'writer', '--run', run)
 
     def test_preview_settings_are_an_optional_pair(self):
         (self.project / 'Fixture.uproject').write_text('{"EngineAssociation": "5.8"}', encoding='utf-8')

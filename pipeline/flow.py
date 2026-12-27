@@ -3,6 +3,7 @@ import json
 import re
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 
 
 def workspace(reason, free, estimate, floor, reserved, count, limit):
@@ -33,6 +34,34 @@ def attach(con, shared):
         con.execute('ATTACH DATABASE ? AS repository', (str(shared),))
 
 
+LOCAL_SCHEMA = {
+    'claims': ('owner TEXT PRIMARY KEY, payload TEXT',
+               (('owner', 'TEXT', 0, 1), ('payload', 'TEXT', 0, 0))),
+}
+SHARED_SCHEMA = {
+    'active_claims': ('run TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL, payload TEXT NOT NULL, '
+                      'task_limit INTEGER NOT NULL',
+                      (('run', 'TEXT', 1, 1), ('owner', 'TEXT', 1, 0), ('payload', 'TEXT', 1, 0),
+                       ('task_limit', 'INTEGER', 1, 0))),
+    'slots': ('name TEXT PRIMARY KEY, run TEXT', (('name', 'TEXT', 0, 1), ('run', 'TEXT', 0, 0))),
+}
+
+
+def prepare_registry(con, schema, path, tables):
+    # SQLite may allocate page one in memory at BEGIN. Check the file under the
+    # write lock so concurrent first use cannot race schema creation.
+    if Path(path).stat().st_size == 0:
+        for table, (definition, _) in tables.items():
+            con.execute(f'CREATE TABLE {schema}.{table} ({definition})')
+    else:
+        for table, (_, expected) in tables.items():
+            kind = con.execute(f'SELECT type FROM {schema}.sqlite_master WHERE name=?', (table,)).fetchone()
+            columns = con.execute(f'PRAGMA {schema}.table_xinfo({table})').fetchall()
+            if kind != ('table',) or tuple((name, datatype.upper(), required, pk)
+                                           for _, name, datatype, required, _, pk, _ in columns) != expected:
+                raise ValueError(f'Invalid claim registry schema: {schema}.{table}')
+
+
 def reserve(db, owner, tags, paths, resources, limit, *, base=None, run=None, shared=None, isolated=None,
             check_route=None):
     if not owner.strip() or not tags or not paths:
@@ -47,11 +76,17 @@ def reserve(db, owner, tags, paths, resources, limit, *, base=None, run=None, sh
     payload = json.dumps([tags, keys, resources, base, run] + ([isolated] if isolated else []))
     with closing(sqlite3.connect(db)) as con, con:
         attach(con, shared)
+        # Persist only DDL so a rejected first claim leaves inspectable, empty registries.
+        con.execute('BEGIN IMMEDIATE')
+        prepare_registry(con, 'main', db, LOCAL_SCHEMA)
+        if shared is not None:
+            prepare_registry(con, 'repository', shared, SHARED_SCHEMA)
+        con.commit()
+
         con.execute('BEGIN IMMEDIATE')
         # Revalidate only after acquiring both write locks, before changing either registry.
         if check_route is not None:
             check_route()
-        con.execute('CREATE TABLE IF NOT EXISTS claims (owner TEXT PRIMARY KEY, payload TEXT)')
         capacity = limit
         local = con.execute('SELECT owner, payload FROM claims').fetchall()
         if local and (isolated or any(len(json.loads(item)) == 6 for _, item in local)):
@@ -59,9 +94,6 @@ def reserve(db, owner, tags, paths, resources, limit, *, base=None, run=None, sh
         if shared is None:
             rows = local
         else:
-            con.execute('CREATE TABLE IF NOT EXISTS repository.active_claims '
-                        '(run TEXT PRIMARY KEY NOT NULL, owner TEXT NOT NULL, payload TEXT NOT NULL, '
-                        'task_limit INTEGER NOT NULL)')
             active = con.execute('SELECT owner, payload, task_limit FROM repository.active_claims').fetchall()
             # A more permissive checkout cannot override an active writer's limit.
             capacity = min([limit] + [cap for _, _, cap in active])
@@ -84,7 +116,6 @@ def reserve(db, owner, tags, paths, resources, limit, *, base=None, run=None, sh
                 raise ValueError(f'WAIT: held by {other}')
             held_slots.update(slots)
         if shared is not None:
-            con.execute('CREATE TABLE IF NOT EXISTS repository.slots (name TEXT PRIMARY KEY, run TEXT)')
             for slot in resources:
                 if slot in held_slots or con.execute(
                         'SELECT 1 FROM repository.slots WHERE name=?', (slot,)).fetchone():
