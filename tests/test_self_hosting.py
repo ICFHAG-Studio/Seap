@@ -60,16 +60,39 @@ class SelfHosting(unittest.TestCase):
                           '--report', str(self.project / 'report.json'), code=2)
         self.assertIn('Enable workflow_review', result.stderr)
 
-    def test_claim_audit_and_release(self):
-        # Audit needs a Git baseline, but the source of the fixture can be an archive.
-        path = self.project / TEST_PATH
-        path.parent.mkdir()
-        path.write_bytes(b'# baseline\n')
+    def commit_fixture(self):
         (self.project / '.gitignore').write_bytes(b'/.seap/state/\n')
         self.git('init', '-q', '--template=')
         self.git('add', '--', '.')
         self.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.org',
                  'commit', '-qm', 'baseline')
+
+    def test_provider_paths_are_scoped_to_their_domains(self):
+        routes = (('cli-config', 'pipeline/providers.py'),
+                  ('hermes-adapter', 'integrations/hermes/providers.toml'))
+        for _, path in routes:
+            target = self.project / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b'# fixture\n')
+        self.commit_fixture()
+        for domain, path in routes:
+            with self.subTest(domain=domain):
+                for other_domain, other_path in routes:
+                    if other_domain != domain:
+                        outside = self.cli('claim', domain, '--domains', domain,
+                                           '--paths', other_path, code=2)
+                        self.assertIn('Outside declared route', outside.stderr)
+                receipt = json.loads(self.cli('claim', domain, '--domains', domain,
+                                              '--paths', path).stdout)
+                self.assertEqual(receipt['paths'], [path])
+                self.cli('release', domain, '--run', receipt['run'])
+
+    def test_claim_audit_and_release(self):
+        # Audit needs a Git baseline, but the source of the fixture can be an archive.
+        path = self.project / TEST_PATH
+        path.parent.mkdir()
+        path.write_bytes(b'# baseline\n')
+        self.commit_fixture()
 
         receipt = json.loads(self.cli('claim', DOMAIN, '--domains', DOMAIN,
                                       '--paths', TEST_PATH).stdout)
