@@ -187,6 +187,7 @@ class CopyUpdate:
                                    {} if self.noop else self.text,
                                    legacy=(self.raw, baselines) if baselines else None, refresh=not self.noop)
         self.plan = self.engine.preview(expected_inputs=self.before)
+        self.converged_workspaces = set()
         relevant = {n for n in ((workspaces & managed) | routes) & self.text.keys()
                     if self.sources[n] != record['sources'][n]}
         if relevant:
@@ -207,6 +208,8 @@ class CopyUpdate:
                                          'use the matching checkout and original --config-dir')
                 elif base is None or self.plan.entries[name].status == Status.KEEP_LOCAL:
                     raise ValueError(f'Cannot update {name} without a proven seap-workspace base and local text')
+                elif self.before[name] is not None and self.plan.entries[name].status == Status.NO_OP:
+                    self.converged_workspaces.add(name)
         return self.plan
 
     def prepare_receipt(self, files):
@@ -222,7 +225,10 @@ class CopyUpdate:
             old_hash = digest(original) if original is not None else None
             h = digest(final) if final is not None else None
             status = self.plan.entries[name].status
-            if (h is not None and old_hash is not None and old_hash == record['hashes'].get(name)
+            if name in self.converged_workspaces and final is not None and final == original:
+                # The sealed plan proves convergence, not authority to remove local bytes.
+                accepted[name] = h
+            elif (h is not None and old_hash is not None and old_hash == record['hashes'].get(name)
                     and h == self.sources[name]):
                 owned[name] = h
             elif (final != original or status == Status.NEEDS_MERGE

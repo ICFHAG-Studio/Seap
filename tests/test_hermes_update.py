@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from hashlib import sha256
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,6 +46,8 @@ class HermesUpdate(unittest.TestCase):
     def dedicated(self, action, *args, code=0):
         proc = subprocess.run([sys.executable, '-B', self.toolkit / 'installers/install_hermes.py',
                                action, '--home', self.home, *args], cwd=self.root, text=True, capture_output=True)
+        if code is None:
+            return proc
         self.assertEqual(proc.returncode, code, (proc.stdout, proc.stderr))
         return json.loads(proc.stdout) if code == 0 else proc.stderr
 
@@ -146,6 +149,58 @@ class HermesUpdate(unittest.TestCase):
             self.call(action)
         self.assertEqual(target.read_bytes(), b'# Resolved fixture\n')
         self.assertIn(workspace('coder'), self.dedicated('doctor')['preserved_text'])
+
+    def test_converged_workspace_records_exact_bytes_without_claiming_ownership(self):
+        source, legacy, incoming = self.legacy_workspace('coder')
+        name = workspace('coder')
+        target = self.home / name
+        self.assertNotEqual(legacy, incoming)
+        for data, ending in ((incoming, b'\n'), (incoming + b'\n# Next upstream revision\n', b'\r\n')):
+            source.write_bytes(data)
+            local = data.replace(b'\n', ending)
+            target.write_bytes(local)
+            before = self.snapshot()[name]
+            self.assertIn('NO_OP ' + name, self.call('--apply'))
+            self.assertEqual(self.snapshot()[name], before)
+            receipt = json.loads(self.marker.read_bytes())
+            doctor = self.dedicated('doctor', code=None)
+            uninstall = self.dedicated('uninstall', code=None)
+            self.assertEqual((receipt['accepted'].get(name), doctor.returncode, uninstall.returncode),
+                             (sha256(local).hexdigest(), 0, 0))
+            self.assertNotIn(name, receipt['hashes'] | receipt['restore'])
+        before = self.snapshot()
+        self.assertIn('NO_OP', self.call())
+        self.assertEqual(self.snapshot(), before)
+        self.dedicated('uninstall', '--apply')
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(self.snapshot()[name], before[name])
+
+    def test_converged_workspace_still_rejects_later_drift(self):
+        _, _, incoming = self.legacy_workspace('coder')
+        name = workspace('coder')
+        target = self.home / name
+        target.write_bytes(incoming)
+        self.call('--apply')
+        target.write_bytes(incoming + b'\n# Unreviewed local drift\n')
+        before = self.snapshot()[name]
+        soul = self.toolkit / 'integrations/hermes/profiles/coder/SOUL.md'
+        soul.write_bytes(soul.read_bytes() + b'\n# Unrelated upstream edit\n')
+        self.call('--apply')
+        receipt = json.loads(self.marker.read_bytes())
+        self.assertEqual(receipt['accepted'][name], sha256(incoming).hexdigest())
+        self.assertEqual(self.snapshot()[name], before)
+        before = self.snapshot()
+        for action, options in (('doctor', ()), ('uninstall', ('--apply',))):
+            self.assertIn('Missing or modified:', self.dedicated(action, *options, code=2))
+            self.assertEqual(self.snapshot(), before)
+
+    def test_converged_workspace_without_base_is_rejected_without_writes(self):
+        _, _, incoming = self.legacy_workspace('coder', base=b'---\nname: seap-workspace\ndescription: Fixture\n---\n')
+        (self.home / workspace('coder')).write_bytes(incoming)
+        before = self.snapshot()
+        self.assertIn('without a proven seap-workspace base', self.call('--apply', code=2))
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse((self.home / '.seap-hermes-update').exists())
 
     def test_rework_legacy_workspace_rejects_unknown_base_even_when_clean(self):
         self.legacy_workspace('coder', base=b'---\nname: seap-workspace\ndescription: Fixture\n---\n')
