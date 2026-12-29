@@ -65,6 +65,12 @@ def init(project, apply, *, expected=None):
 
 
 def execute(args):
+    if args.action == 'land':
+        from .landing import land
+
+        result = land(args.project, args.request, args.approved_request, harness=args.harness, apply=args.apply)
+        print(json.dumps(result, sort_keys=True))
+        return int(result['status'] == 'BLOCKED')
     area = PROVIDER_AREA.get(args.action)
     uses_providers = area is not None or args.action in ('providers', 'batch')
     project = checked_project(args.project) if uses_providers else args.project.resolve(strict=True)
@@ -373,6 +379,10 @@ def main():
     verify.add_argument('--plan', required=True, type=Path)
     verify.add_argument('--report', required=True, type=Path)
     verify.add_argument('--approved-pin', required=True, help='Fingerprint recorded independently before execution')
+    land = commands.add_parser('land', help='Preview or apply one authorized fast-forward and safe worktree retirement')
+    land.add_argument('request', type=Path, help='Absolute path to the approved schema 1 landing request')
+    land.add_argument('--approved-request', required=True, help='SHA-256 recorded at independent landing approval')
+    land.add_argument('--apply', action='store_true', help='Apply or recover the exact intent (default: read-only preview)')
     ue_build = commands.add_parser('ue-build')
     ue_build.add_argument('--target', required=True)
     ue_build.add_argument('--descriptor', help='Explicit .uproject path relative to --project')
