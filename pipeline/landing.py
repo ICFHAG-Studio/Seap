@@ -377,7 +377,7 @@ def other_blockers(common, target, wait_stores):
         with registry(path, required=True) as con:
             require(con.execute('PRAGMA application_id').fetchone() == (coordination._APP_ID,)
                     and con.execute('PRAGMA user_version').fetchone() == (1,), 'Unknown wait registry schema')
-            require(not con.execute("SELECT 1 FROM waits WHERE state='open' OR intent IS NOT NULL LIMIT 1").fetchone(),
+            require(not con.execute(f'SELECT 1 FROM waits WHERE {coordination.WAIT_BLOCKER} LIMIT 1').fetchone(),
                     'Pending waits or uncertain resume intent')
 
 

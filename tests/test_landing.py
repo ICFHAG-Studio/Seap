@@ -9,11 +9,13 @@ import sys
 import tempfile
 import unittest
 from contextlib import closing
+from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
 
-from pipeline import landing
+from pipeline import coordination, landing
 from pipeline.config import DEFAULTS, ROOT
+from test_coordination_host import FileHost
 
 
 class Interrupted(BaseException):
@@ -410,6 +412,75 @@ class LandingTest(unittest.TestCase):
         self.data['wait_stores'] = [waits.as_posix()]
         self.approve()
         self.refused('Pending waits')
+
+    def test_superseded_landed_wait_is_only_receipt_history(self):
+        waits = self.storage / 'waits.db'
+        host_path = self.lab / 'host.json'
+        host = FileHost(host_path)
+        controller = coordination.Coordination(waits, host)
+        a = coordination.HoldRef('project', 'board', 'one', 'hold', 1)
+        identity = coordination.Identity(a.project, a.board, a.task, 'original', self.source.as_posix(),
+                                         self.commit, self.tree, 'test')
+        wait = coordination.Wait(a, identity, 'design', 'strategy', ('standard', 'alternate'))
+        answer = coordination.Answer('answer-a', a, coordination.Source('architect', 'signed:fixture'), 'standard')
+        host.write(dict(token='0', identity=asdict(identity), holds=[asdict(a)], eligible=True,
+                        active=False, blocked=False, deliveries={}, receipts={}, landed_answers=[], result='LANDED'))
+        self.assertEqual(controller.park(wait), 'PARKED')
+        self.assertEqual(controller.answer(answer), 'ANSWERED')
+        self.assertEqual(controller.resume(a), 'AWAITING_RUN')
+        operation = controller.status(a).operation
+
+        b = replace(a, version=2)
+        claimed = replace(identity, run='claimed-not-started')
+        self.assertEqual(controller.park(replace(wait, ref=b, identity=claimed)), 'PARKED')
+        self.assertEqual(controller.answer(replace(answer, event='answer-b', ref=b)), 'ANSWERED')
+        host.write(dict(host.read(), token='reparked', identity=asdict(claimed), holds=[asdict(b)],
+                        eligible=True, active=False, result='STARTED'))
+        self.assertEqual(controller.resume(b), 'RESUMED')
+
+        restarted = coordination.Coordination(waits, FileHost(host_path))
+        self.assertEqual(restarted.resume(a), 'AWAITING_RUN')
+        history = restarted.status(a)
+        self.assertEqual((history.state, history.operation, history.receipt, history.actual),
+                         ('superseded', operation, 'LANDED', None))
+        started = restarted.status(b)
+        self.assertEqual((started.state, started.receipt, started.actual),
+                         ('resumed', 'STARTED', replace(claimed, run='later')))
+        self.assertEqual(restarted.pending(), {'delivery': (), 'resume': (a,)})
+        self.assertEqual(len(host.read()['landed_answers']), 2)
+
+        self.data['wait_stores'] = [waits.as_posix()]
+        self.approve()
+        before = snapshot(self.lab)
+        wait_bytes = waits.read_bytes()
+        self.land(apply=False, expect='PREVIEW')
+        self.assertEqual(snapshot(self.lab), before)
+        self.land()
+        self.expect_cleanup()
+        self.assertEqual(waits.read_bytes(), wait_bytes)
+        self.assertEqual(restarted.status(a), history)
+
+    def test_wait_blockers_scan_all_rows_and_declared_stores(self):
+        clear = self.storage / 'clear.db'
+        waits = self.storage / 'waits.db'
+        schema = [*coordination._SCHEMA, 'PRAGMA user_version=1', f'PRAGMA application_id={coordination._APP_ID}']
+        db(clear, schema)
+        db(waits, [*schema,
+                   "INSERT INTO waits (task_key,hold,version,state) VALUES ('one','history',1,'resumed')"])
+        self.data['wait_stores'] = [clear.as_posix(), waits.as_posix()]
+        self.approve()
+        for state, receipt in [('open', 'LANDED'), ('superseded', 'PENDING'), ('retired', None)]:
+            with self.subTest(state=state, receipt=receipt):
+                with closing(sqlite3.connect(waits)) as con, con:
+                    con.execute("INSERT OR REPLACE INTO waits (task_key,hold,version,state,intent,receipt) "
+                                "VALUES ('unrelated','other',1,?,'fixture-intent',?)", (state, receipt))
+                store_bytes = [path.read_bytes() for path in (clear, waits)]
+                preview = self.land(apply=False, expect='BLOCKED')
+                self.assertIn('Pending waits', preview['reason'])
+                self.refused('Pending waits')
+                self.assertEqual((self.target / 'version.txt').read_bytes(), b'base\n')
+                self.assertFalse(self.count.exists())
+                self.assertEqual([path.read_bytes() for path in (clear, waits)], store_bytes)
 
     def test_hidden_git_private_file_and_unique_reflog_refuse(self):
         unknown = self.private / 'private-notes.txt'

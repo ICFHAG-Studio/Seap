@@ -315,6 +315,10 @@ _SCHEMA = (
 )
 _APP_ID = 0x53454157  # SEAW (SEAP waits)
 
+# Shared by resume exclusion and Landing, not by receipt reconciliation.
+# Keep uncertain intents fenced on closed rows, including when receipt is NULL.
+WAIT_BLOCKER = "(state='open' OR (intent IS NOT NULL AND receipt IS NOT 'LANDED'))"
+
 
 def _json(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
@@ -388,11 +392,8 @@ class Coordination:
 
     @staticmethod
     def _other_open(con, ref):
-        # Keep uncertain intents fenced even after retirement/supersession.
-        # A superseded landed intent is receipt reconciliation only, not a hold.
-        return con.execute('''SELECT 1 FROM waits WHERE task_key=? AND
-            (state='open' OR (intent IS NOT NULL AND receipt IS NOT 'LANDED'))
-            AND NOT (hold=? AND version=?) LIMIT 1''',
+        return con.execute(f'SELECT 1 FROM waits WHERE task_key=? AND {WAIT_BLOCKER} '
+                           'AND NOT (hold=? AND version=?) LIMIT 1',
                            ref._key).fetchone() is not None
 
     @staticmethod
