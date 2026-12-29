@@ -125,7 +125,7 @@ def reserve(db, owner, tags, paths, resources, limit, *, base=None, run=None, sh
                 raise ValueError(f'WAIT: held by {other}')
             held_slots.update(slots)
         if shared is not None:
-            generations = resource_queue.check_claim(con, owner, resources, tickets, checkout)
+            generations = resource_queue.check_claim(con, owner, resources, tickets, checkout, local)
             for slot in resources:
                 if slot in held_slots or con.execute(
                         'SELECT 1 FROM repository.slots WHERE name=?', (slot,)).fetchone():

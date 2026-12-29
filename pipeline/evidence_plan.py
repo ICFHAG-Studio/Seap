@@ -27,6 +27,9 @@ Neither the API nor the CLI can authenticate the snapshot or observe execution.
 import argparse
 import json
 import re
+import subprocess
+import sys
+import tempfile
 from copy import deepcopy
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
@@ -145,8 +148,42 @@ def _preflight(work, available, plan):
     return checks
 
 
-def _fingerprint(project, plan, harness):
+def _controller_pin(controller, root, plan, harness):
+    path, commit, tree = controller
+    if not any(all(flow.valid_id(value, size) for value in (commit, tree)) for size in (40, 64)):
+        raise ValueError('Expected the approved controller commit and tree')
+    path = providers.checked_project(Path(path))
+    if (path.is_relative_to(root) or root.is_relative_to(path) or path == config.ROOT.resolve()
+            or tree == plan['tree']):
+        raise ValueError('Repeat controller must be independent of the candidate and planner checkout')
+    if Path(candidate.git(path, 'rev-parse', '--show-toplevel')).resolve() != path:
+        raise ValueError('Expected the controller Git worktree root')
+    pair = dict(commit=commit, tree=tree)
+    candidate.check(path, pair)
+    command = [sys.executable, '-E', '-s', '-B', '-m', 'pipeline', '--project', str(root)]
+    if harness is not None:
+        command.extend(('--harness', harness))
+    with tempfile.TemporaryDirectory(prefix='seap-repeat-') as temp:
+        spec = Path(temp).resolve() / 'plan.json'
+        if any(spec.is_relative_to(checkout) for checkout in (root, path, config.ROOT.resolve())):
+            raise ValueError('Use a scratch directory outside the checkouts')
+        spec.write_text(json.dumps(plan), encoding='utf-8')
+        try:
+            result = subprocess.run([*command, 'pin', str(spec)], cwd=path, capture_output=True,
+                                    encoding='utf-8', errors='replace', timeout=30)
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError('Approved controller pin timed out') from exc
+    candidate.check(path, pair)
+    fingerprint = result.stdout.strip()
+    if result.returncode or not flow.valid_id(fingerprint, 64):
+        raise ValueError('Approved controller could not pin the complete plan')
+    return fingerprint
+
+
+def _fingerprint(project, plan, harness, *, controller=None, repeat=False):
     root = providers.checked_project(Path(project))
+    if repeat and config.ROOT.resolve().is_relative_to(root):
+        raise ValueError('Run evidence planning outside the candidate checkout')
     settings_dir = config.plain(root / '.seap')
     snapshot, sources = providers.resolve(root, harness)
     if providers.describe(snapshot, sources)['providers']['verification']['status'] != 'AVAILABLE':
@@ -157,7 +194,8 @@ def _fingerprint(project, plan, harness):
         raise ValueError('Group not allowed by project settings')
     candidate.check(root, plan)
     ue_identity.check_candidate(root, plan)
-    fingerprint = candidate.stamp(root, plan, providers=snapshot, config=cfg)
+    fingerprint = (_controller_pin(controller, root, plan, harness) if controller is not None else
+                   candidate.stamp(root, plan, providers=snapshot, config=cfg))
     candidate.check(root, plan)
     if providers.resolve(root, harness)[0] != snapshot or config.settings(config.plain(settings_dir)) != cfg:
         raise ValueError('Project configuration changed during planning')
@@ -185,13 +223,16 @@ def _repeat(plan, required, repeat, fingerprint, execution_fingerprint):
     return sorted(name for name in required if report['results'].get(name) != 'PASS'), None
 
 
-def plan_verification(request, *, project=None, harness=None):
+def plan_verification(request, *, project=None, harness=None, controller=None):
     """Return an advisory plan/preflight from JSON-shaped data; invalid input raises ValueError."""
     _fields(request, _REQUEST, 'request', optional={'repeat'})
     if type(request['schema']) is not int or request['schema'] != 1:
         raise ValueError('Expected a schema 1 planning request')
     if harness is not None and project is None:
         raise ValueError('A harness requires a project root')
+    repeating = 'repeat' in request
+    if controller is not None and (not repeating or project is None):
+        raise ValueError('An independent controller requires a project and an evidence-only repeat')
     identity = request['candidate']
     _fields(identity, _CANDIDATE, 'candidate', optional={'ue'})
     tasks = _mapping(request['tasks'], 'tasks')
@@ -205,16 +246,16 @@ def plan_verification(request, *, project=None, harness=None):
     required = flow.scenarios(plan)
     preflight = _preflight(work, request['available'], plan)
     execution_fingerprint = flow.pin(dict(tasks=tasks, interactions=interactions))
-    result = dict(advisory_only=True, status='BLOCKED', mode='FULL', plan=plan,
+    result = dict(advisory_only=True, status='BLOCKED', mode='EVIDENCE_ONLY' if repeating else 'FULL', plan=plan,
                   execution_fingerprint=execution_fingerprint, preflight=preflight,
                   selected_checks=[], reason=None)
     try:
-        fingerprint = _fingerprint(project, plan, harness) if project is not None else None
+        fingerprint = (_fingerprint(project, plan, harness, controller=controller, repeat=repeating)
+                       if project is not None else None)
     except (OSError, ValueError) as exc:
         result['reason'] = str(exc)
         return result
-    if 'repeat' in request:
-        result['mode'] = 'EVIDENCE_ONLY'
+    if repeating:
         selected, reason = _repeat(plan, required, request['repeat'], fingerprint, execution_fingerprint)
         if reason:
             result['reason'] = reason
@@ -235,9 +276,16 @@ def main(argv=None):
     parser.add_argument('request', type=Path, help='schema 1 planning request JSON')
     parser.add_argument('--project', type=Path, help='clean Git worktree root for candidate checks')
     parser.add_argument('--harness', choices=providers.HARNESSES)
+    parser.add_argument('--controller', type=Path, help='approved independent checkout for repeat pin validation')
+    parser.add_argument('--controller-commit', help='independently recorded full controller commit')
+    parser.add_argument('--controller-tree', help='independently recorded full controller tree')
     args = parser.parse_args(argv)
+    controller = (args.controller, args.controller_commit, args.controller_tree)
     try:
-        result = plan_verification(flow.load(args.request), project=args.project, harness=args.harness)
+        if any(item is not None for item in controller) and not all(controller):
+            raise ValueError('Supply --controller, --controller-commit and --controller-tree together')
+        result = plan_verification(flow.load(args.request), project=args.project, harness=args.harness,
+                                   controller=controller if args.controller is not None else None)
     except (OSError, ValueError, RecursionError) as exc:
         print(json.dumps(dict(status='ERROR', reason=str(exc))))
         return 2

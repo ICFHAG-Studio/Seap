@@ -3,6 +3,7 @@
 import ctypes as C
 from ctypes import wintypes as W
 import os
+import subprocess
 
 from .model import Refused, Target
 
@@ -17,11 +18,77 @@ class UserObjectFlags(C.Structure):
     _fields_ = [('fInherit', W.BOOL), ('fReserved', W.BOOL), ('dwFlags', W.DWORD)]
 
 
+class StartupInfo(C.Structure):
+    _fields_ = [('cb', W.DWORD), ('lpReserved', W.LPWSTR), ('lpDesktop', W.LPWSTR), ('lpTitle', W.LPWSTR),
+                *[(name, W.DWORD) for name in ('dwX', 'dwY', 'dwXSize', 'dwYSize', 'dwXCountChars',
+                                              'dwYCountChars', 'dwFillAttribute', 'dwFlags')],
+                ('wShowWindow', W.WORD), ('cbReserved2', W.WORD), ('lpReserved2', C.c_void_p),
+                ('hStdInput', W.HANDLE), ('hStdOutput', W.HANDLE), ('hStdError', W.HANDLE)]
+
+
+class StartupInfoEx(C.Structure):
+    _fields_ = [('info', StartupInfo), ('attributes', C.c_void_p)]
+
+
+class ProcessInfo(C.Structure):
+    _fields_ = [('process', W.HANDLE), ('thread', W.HANDLE), ('pid', W.DWORD), ('tid', W.DWORD)]
+
+
 def bind(dll, name, result, *arguments):
     function = getattr(dll, name)
     function.restype = result
     function.argtypes = arguments
     return function
+
+
+def _win_error(action):
+    return OSError(f'{action} failed (Win32 error {C.get_last_error()})')
+
+
+class OwnedChild:
+    def __init__(self, api):
+        self.api = api
+        self.info = ProcessInfo()
+
+    @property
+    def pid(self):
+        return self.info.pid
+
+    def _wait(self, ms):
+        result = self.api.wait_handle(self.info.process, ms)
+        if result == 258:  # WAIT_TIMEOUT
+            return None
+        status = W.DWORD()
+        if result != 0 or not self.api.get_exit_code(self.info.process, C.byref(status)):
+            raise _win_error('Wait/read child exit code')
+        return status.value
+
+    def poll(self):
+        return self._wait(0)
+
+    def primary_thread_alive(self):
+        return self.api.wait_handle(self.info.thread, 0) == 258  # WAIT_TIMEOUT
+
+    def wait(self, timeout):
+        status = self._wait(int(timeout * 1000))
+        if status is None:
+            raise subprocess.TimeoutExpired('owned child', timeout)
+        return status
+
+    def kill(self):
+        if not self.api.terminate(self.info.process, 1) and self.poll() is None:
+            raise _win_error('TerminateProcess')
+
+    def close(self):
+        failed = []
+        for name in ('thread', 'process'):
+            handle = getattr(self.info, name)
+            if handle:
+                if not self.api.close_handle(handle):
+                    failed.append(name)
+                setattr(self.info, name, None)
+        if failed:
+            raise OSError('CloseHandle failed for child ' + ', '.join(failed))
 
 
 class WindowsBackend:
@@ -54,10 +121,85 @@ class WindowsBackend:
         self.object_info = bind(user, 'GetUserObjectInformationW', boolean, W.HANDLE, C.c_int,
                                 C.c_void_p, dword, C.POINTER(dword))
         self.current_thread = bind(kernel, 'GetCurrentThreadId', dword)
+        pointer = C.c_void_p
+        size_ptr = C.POINTER(C.c_size_t)
+        self.init_attributes = bind(kernel, 'InitializeProcThreadAttributeList', boolean,
+                                    pointer, dword, dword, size_ptr)
+        self.update_attributes = bind(kernel, 'UpdateProcThreadAttribute', boolean, pointer, dword,
+                                      C.c_size_t, pointer, C.c_size_t, pointer, size_ptr)
+        self.delete_attributes = bind(kernel, 'DeleteProcThreadAttributeList', None, pointer)
+        self.create_process = bind(kernel, 'CreateProcessW', boolean, W.LPCWSTR, W.LPWSTR, pointer, pointer,
+                                   boolean, dword, pointer, W.LPCWSTR, C.POINTER(StartupInfoEx), C.POINTER(ProcessInfo))
+        self.close_handle = bind(kernel, 'CloseHandle', boolean, W.HANDLE)
+        self.wait_handle = bind(kernel, 'WaitForSingleObject', dword, W.HANDLE, dword)
+        self.get_exit_code = bind(kernel, 'GetExitCodeProcess', boolean, W.HANDLE, C.POINTER(dword))
+        self.terminate = bind(kernel, 'TerminateProcess', boolean, W.HANDLE, uint)
         self.session_info = bind(wts, 'WTSQuerySessionInformationW', boolean, W.HANDLE,
                                  dword, C.c_int, C.POINTER(C.c_void_p), C.POINTER(dword))
         self.free_session_info = bind(wts, 'WTSFreeMemory', None, C.c_void_p)
         self.desktop = None
+
+    def new_child(self):
+        return OwnedChild(self)
+
+    def launch(self, child, argv, *, executable, cwd, env, output):
+        from msvcrt import get_osfhandle
+
+        self._check_desktop()
+        # Only these two dedicated inheritable handles may reach the child.
+        with open(os.devnull, 'rb') as stdin, os.fdopen(os.dup(output.fileno()), 'wb') as stdio:
+            handles = (W.HANDLE * 2)(get_osfhandle(stdin.fileno()), get_osfhandle(stdio.fileno()))
+            for handle in handles:
+                os.set_handle_inheritable(handle, True)
+            self._launch(child, argv, executable, str(cwd), env, handles)
+
+    def _launch(self, child, argv, executable, cwd, env, handles):
+        size = C.c_size_t()
+        self.init_attributes(None, 1, 0, C.byref(size))  # first call measures storage
+        if not size.value:
+            raise _win_error('Measure process attributes')
+        storage = C.create_string_buffer(size.value)
+        if not self.init_attributes(storage, 1, 0, C.byref(size)):
+            raise _win_error('Initialize process attributes')
+        try:
+            if not self.update_attributes(storage, 0, 0x00020002, handles, C.sizeof(handles), None, None):
+                raise _win_error('Set process handle allowlist')
+            startup = StartupInfoEx()
+            startup.info.cb = C.sizeof(startup)
+            # CPython Popen does not forward lpDesktop to its Win32 startup struct.
+            startup.info.lpDesktop = f'WinSta0\\{self.desktop}'
+            startup.info.dwFlags = 0x100  # STARTF_USESTDHANDLES
+            startup.info.hStdInput, startup.info.hStdOutput = handles
+            startup.info.hStdError = handles[1]
+            startup.attributes = C.addressof(storage)
+            command = C.create_unicode_buffer(subprocess.list2cmdline(argv))
+            # Join entries with NUL; the explicit NUL plus ctypes' terminator
+            # give the required double-NUL at the end of the Unicode block.
+            environment = C.create_unicode_buffer('\0'.join(f'{k}={env[k]}' for k in sorted(env, key=str.upper)) + '\0')
+            # CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT
+            if not self.create_process(executable, command, None, None, True, 0x08080400, environment, cwd,
+                                       C.byref(startup), C.byref(child.info)):
+                raise _win_error('CreateProcessW')
+        finally:
+            self.delete_attributes(storage)
+
+    def _check_thread_desktop(self, tid):
+        handle = self.get_desktop(tid)
+        if (self._name(handle).casefold() != self.desktop
+                or not self._object_info(handle, 6, W.BOOL()).value):  # UOI_IO: actual input desktop
+            raise Refused('child desktop binding does not match the approved active desktop')
+
+    def verify_binding(self, child, clock):
+        self._check_desktop()
+        self._alive(child, clock)
+        # USER desktop association may only become observable after the child
+        # initializes USER32. The runner calls this after the ready marker.
+        if not child.info.tid or not child.primary_thread_alive():
+            raise Refused('cannot verify the original child thread desktop')
+        self._check_thread_desktop(child.info.tid)
+        if not child.primary_thread_alive():
+            raise Refused('original child thread exited during desktop verification')
+        self._alive(child, clock)
 
     def _object_info(self, handle, index, buffer):
         size = W.DWORD()
@@ -95,7 +237,8 @@ class WindowsBackend:
             if self._name(handle).casefold() != self.desktop:
                 raise Refused('approved desktop is not the active input desktop')
         finally:
-            self.close_desktop(handle)
+            if not self.close_desktop(handle):
+                raise _win_error('Close input desktop handle')
 
     def _enumerate(self, parent=None):
         windows = []

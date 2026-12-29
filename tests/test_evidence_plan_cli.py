@@ -1,4 +1,6 @@
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,21 +33,22 @@ class EvidencePlanCLI(unittest.TestCase):
     def commit(self, message, *args):
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', message, *args)
 
-    def call(self, module, *args, code=0):
-        p = subprocess.run([sys.executable, '-B', '-m', module, *map(str, args)], capture_output=True, text=True)
+    def call(self, module, *args, code=0, cwd=None):
+        p = subprocess.run([sys.executable, '-B', '-m', module, *map(str, args)], capture_output=True, text=True,
+                           cwd=cwd, timeout=30)
         self.assertEqual(p.returncode, code, (p.stdout, p.stderr))
         self.assertEqual(p.stderr, '')
         return p.stdout.strip()
 
-    def preview(self, *, code=0, project=True):
+    def preview(self, *controller_args, code=0, project=True):
         self.spec.write_text(json.dumps(self.data), encoding='utf-8')
         args = ('--project', self.project) if project else ()
-        return json.loads(self.call('pipeline.evidence_plan', self.spec, *args, code=code))
+        return json.loads(self.call('pipeline.evidence_plan', self.spec, *args, *controller_args, code=code))
 
-    def repeat_request(self):
+    def repeat_request(self, *, controller=None, harness=()):
         full = self.preview()
         self.plan.write_text(json.dumps(full['plan']), encoding='utf-8')
-        approved = self.call('pipeline', '--project', self.project, 'pin', self.plan)
+        approved = self.call('pipeline', '--project', self.project, *harness, 'pin', self.plan, cwd=controller)
         runtime = {key: self.data['candidate'][key] for key in ('engine', 'target')}
         if 'ue' in self.data['candidate']:
             runtime['ue'] = self.data['candidate']['ue']
@@ -60,6 +63,63 @@ class EvidencePlanCLI(unittest.TestCase):
                                    report=report, build=dict(observation), qa=dict(observation),
                                    artifact=dict(observation))
         return full, approved
+
+    def controller_fixture(self):
+        controller = self.project.with_name('controller')
+        source = Path(evidence_plan.__file__).resolve().parents[1]
+        shutil.copytree(source / 'pipeline', controller / 'pipeline', ignore=shutil.ignore_patterns('__pycache__'))
+        shutil.copyfile(source / 'install.py', controller / 'install.py')
+        for folder in ('installers', 'integrations', 'skills', 'docs/examples'):
+            (controller / folder).mkdir(parents=True)
+
+        hermes = controller / 'integrations/hermes'
+        hermes.mkdir()
+        shutil.copyfile(source / 'integrations/hermes/providers.toml', hermes / 'providers.toml')
+
+        def git(*args):
+            return self.git('-C', controller, *args)
+        git('init', '-q', '--template=')
+        git('-c', 'core.autocrlf=false', 'add', '.')
+        git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'controller fixture')
+        return controller, git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}')
+
+    def independent_repeat(self, controller, commit, tree):
+        self.data['tasks']['export']['checks'].append('Documentation')
+        harness = ('--harness', 'hermes')
+        full, approved = self.repeat_request(controller=controller, harness=harness)
+        self.data['repeat']['report']['results']['RoundTrip'] = 'PASS'
+        args = ('--controller', controller, '--controller-commit', commit, '--controller-tree', tree)
+        self.assertIn('approved pin', self.preview(*harness, code=1)['reason'])
+        actual = self.preview(*harness, *args)
+        self.assertEqual(actual['mode'], 'EVIDENCE_ONLY')
+        self.assertEqual(actual['selected_checks'], ['Documentation'])
+        self.assertEqual(actual['plan'], full['plan'])
+        self.assertIn('approved pin', self.preview(*args, code=1)['reason'])
+        self.assertEqual(self.preview(*harness, *args[:-1], 'f'*len(tree), code=1)['selected_checks'], [])
+        pair = self.data['candidate']
+        same_checkout = ('--controller', self.project, '--controller-commit', pair['commit'],
+                         '--controller-tree', pair['tree'])
+        refused = self.preview(*harness, *same_checkout, code=1)
+        self.assertIn('must be independent', refused['reason'])
+        self.assertEqual(refused['plan'], full['plan'])
+        self.assertEqual(refused['selected_checks'], [])
+        self.report.write_text(json.dumps(self.data['repeat']['report']), encoding='utf-8')
+        verify = ('--project', self.project, *harness, 'verify', '--plan', self.plan,
+                  '--report', self.report, '--approved-pin', approved)
+        self.assertEqual(json.loads(self.call('pipeline', *verify, code=1, cwd=controller))['status'], 'NOT RUN')
+        self.data['repeat']['report']['results']['Documentation'] = 'PASS'
+        self.report.write_text(json.dumps(self.data['repeat']['report']), encoding='utf-8')
+        self.assertEqual(json.loads(self.call('pipeline', *verify, cwd=controller))['status'], 'PASS')
+        self.assertEqual(self.git('-C', controller, '--no-optional-locks', 'status', '--porcelain=v1'), '')
+        self.assertEqual(self.git('--no-optional-locks', 'status', '--porcelain=v1'), '')
+
+    def test_independent_controller_repeat(self):
+        self.independent_repeat(*self.controller_fixture())
+
+    @unittest.skipUnless(os.environ.get('SEAP_TEST_APPROVED_CONTROLLER'), 'no approved prior controller supplied')
+    def test_approved_prior_controller_repeat(self):
+        self.independent_repeat(Path(os.environ['SEAP_TEST_APPROVED_CONTROLLER']),
+                                os.environ['SEAP_TEST_CONTROLLER_COMMIT'], os.environ['SEAP_TEST_CONTROLLER_TREE'])
 
     def verify(self, approved, *, code):
         self.report.write_text(json.dumps(self.data['repeat']['report']), encoding='utf-8')

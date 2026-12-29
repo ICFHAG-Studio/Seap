@@ -196,9 +196,14 @@ def managed(con, resources):
         'SELECT 1 FROM repository.seap_queue_requests WHERE resource=? LIMIT 1', (resource,)).fetchone()}
 
 
-def check_claim(con, owner, resources, tickets, checkout):
+def check_claim(con, owner, resources, tickets, checkout, local_claims):
     """Under the attached write lock, return exactly the generations to consume."""
-    required = managed(con, resources)
+    local_resources = {slot for _, payload in local_claims for slot in json.loads(payload)[2]}
+    managed_slots = managed(con, local_resources.union(resources))
+    required = managed_slots.intersection(resources)
+    # Managed release audits the entire checkout, not just the other claims' scopes.
+    if local_claims and (required or managed_slots.intersection(local_resources)):
+        raise ValueError('WAIT: managed resource requires an exclusive checkout claim')
     if not tickets:
         if required:
             raise ValueError('WAIT: queue ticket required for ' + ', '.join(sorted(required)))

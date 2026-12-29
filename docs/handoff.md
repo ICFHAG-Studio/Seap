@@ -138,6 +138,15 @@ Record the planner's `execution_fingerprint` with the original execution. To req
 - `report`: the prior report in `verify` format. It must assess as `NOT RUN` against that pin, with only missing or explicitly `NOT RUN` checks outstanding. A failed build, failed check, runtime incident, blocked report or already passing report is not eligible.
 - `build`, `qa` and `artifact`: separate, trustworthy observations of the build, the artifact loaded for QA and the artifact now available to repeat. Each must contain `source: "observed"`, `commit`, `tree`, `engine`, `target`, `binary` (the matching artifact SHA-256) and `ue` when required. Do not copy expected values to manufacture observations.
 
-The planner reruns preflight for the missing checks and recommends only those checks if their prerequisites are met. If it blocks, stop and resolve the cause; changed identities or requirements need fresh review and evidence, not a narrower plan. Preserve prior results and failures, add only newly observed results, and run `verify` against the **full** plan using the independently recorded approved pin. An evidence-only recommendation is not a passing report or permission to land.
+If the original approval used a different toolkit distribution, supply the **original approved, independent controller** explicitly. Run the planner outside the candidate checkout. Obtain `CONTROLLER`, `CONTROLLER_COMMIT`, `CONTROLLER_TREE` and the approved pin through the independent approval handoff, not from the request or candidate. Use the original harness choice; the example shows an explicit Hermes choice:
+
+```sh
+python -B -m pipeline.evidence_plan "$SCRATCH/request.json" --project "$ROOT" --harness hermes \
+  --controller "$CONTROLLER" --controller-commit "$CONTROLLER_COMMIT" --controller-tree "$CONTROLLER_TREE"
+```
+
+The planner checks the controller's exact clean Git pair before and after invoking its read-only `pin` on the complete plan. The resulting fingerprint must match the existing approved pin; this does not repin by approval, run `verify`, or authenticate who approved it. Use only a trusted controller checkout with no local or ignored executable overrides. Do not point the flag at the candidate or use a new pin to bypass a mismatch. If the original controller is unavailable, stop rather than substituting another distribution.
+
+The planner reruns preflight for the missing checks and recommends only those checks if their prerequisites are met. If it blocks, stop and resolve the cause; changed identities or requirements need fresh review and evidence, not a narrower plan. Preserve prior results and failures, add only newly observed results, and run `verify` from the original approved controller against the **full** plan using the independently recorded approved pin. An evidence-only recommendation is not a passing report or permission to land.
 
 [Back to SEAP](../README.md)

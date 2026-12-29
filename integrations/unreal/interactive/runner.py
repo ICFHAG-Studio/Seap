@@ -104,14 +104,21 @@ def _live(child, clock):
         raise Refused(f'owned child exited before proof completed (exit {status})')
 
 
-def _stop(child):
-    if child.poll() is None:
-        # Popen signals the owned child only (its original process handle on Windows).
+def _stop(child, proof):
+    try:
+        running = child.poll() is None
+    except OSError:
+        # Still try to terminate via the original handle if polling failed.
+        child.kill()
+        child.wait(timeout=5)
+        raise
+    proof['alive_at_cleanup'] = running
+    if running:
         child.kill()
     return child.wait(timeout=5)
 
 
-def _scenario(plan, backend, child, clock, journal, proof):
+def _scenario(plan, backend, child, clock, journal, proof, *, native):
     root = plan.run_dir
     save = root / 'UserDir' / plan.save
 
@@ -128,6 +135,9 @@ def _scenario(plan, backend, child, clock, journal, proof):
         clock.pause()
     _assert_not_saved(save)
     _live(child, clock)
+    if native:
+        backend.verify_binding(child, clock)
+        proof['child_desktop_verified'] = True
     _request(root / 'trigger.request', proof['run_id'])
     while True:
         observe()
@@ -220,12 +230,6 @@ def run(plan, *, backend=None):
         log = plan.run_dir / 'project.log'
         (plan.run_dir / 'UserDir').mkdir()
         journal = Journal(log, proof['run_id'])
-        if os.name == 'nt':
-            startup = subprocess.STARTUPINFO()
-            if native:
-                startup.lpDesktop = f"WinSta0\\{plan.desktop}"
-        else:
-            startup = None
         # Do not inherit credentials/profiles via environment. The project must
         # honor UserDir and log switches; this is not a filesystem sandbox.
         env = {key: os.environ[key] for key in ('SystemRoot', 'WINDIR', 'SystemDrive') if key in os.environ}
@@ -235,27 +239,38 @@ def run(plan, *, backend=None):
                    TEMP=str(plan.run_dir / 'UserDir'), TMP=str(plan.run_dir / 'UserDir'))
         clock = Clock(plan.timeout)
         with (plan.run_dir / 'stdio.log').open('xb') as output:
-            child = subprocess.Popen(proof['argv'], executable=str(executable), cwd=plan.cwd, env=env,
-                                     stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
-                                     shell=False, startupinfo=startup, close_fds=True,
-                                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+            if native:
+                child = backend.new_child()
+                backend.launch(child, proof['argv'], executable=str(executable), cwd=plan.cwd, env=env, output=output)
+            else:
+                child = subprocess.Popen(proof['argv'], executable=str(executable), cwd=plan.cwd, env=env,
+                                         stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+                                         shell=False, close_fds=True,
+                                         creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
             proof['pid'] = child.pid
-            _scenario(plan, backend, child, clock, journal, proof)
+            _scenario(plan, backend, child, clock, journal, proof, native=native)
         proof['status'] = 'PASS' if native else 'SIMULATED_PASS'
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        proof.update(status='FAIL' if child is not None else 'BLOCKED', reason=str(exc))
+        proof.update(status='FAIL' if child is not None and child.pid else 'BLOCKED', reason=str(exc))
     except KeyboardInterrupt:
         interrupt = True
-        proof.update(status='FAIL' if child is not None else 'BLOCKED', reason='interrupted')
+        proof.update(status='FAIL' if child is not None and child.pid else 'BLOCKED', reason='interrupted')
     finally:
         if child is not None:
             try:
-                proof['alive_at_cleanup'] = child.poll() is None
-                proof['exit_code'] = _stop(child)
-                if proof['status'] in ('PASS', 'SIMULATED_PASS') and not proof['alive_at_cleanup']:
-                    proof.update(status='FAIL', reason='owned child exited before runner cleanup')
+                if child.pid:
+                    proof['exit_code'] = _stop(child, proof)
+                    if proof['status'] in ('PASS', 'SIMULATED_PASS') and not proof['alive_at_cleanup']:
+                        proof.update(status='FAIL', reason='owned child exited before runner cleanup')
             except (OSError, subprocess.SubprocessError) as exc:
                 proof.update(status='FAIL', cleanup_error=str(exc))
+            finally:
+                if native:
+                    try:
+                        child.close()
+                    except OSError as exc:
+                        errors = [proof.get('cleanup_error'), str(exc)]
+                        proof.update(status='FAIL', cleanup_error='; '.join(filter(None, errors)))
         if journal is not None:
             proof['markers'] = list(journal.values)
         proof['native_dialog_verified'] = proof['status'] == 'PASS' and native

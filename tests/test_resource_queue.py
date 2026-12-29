@@ -79,6 +79,37 @@ class QueueRepository(unittest.TestCase):
         self.cli('release', 'legacy', '--run', receipt['run'])
         self.assertEqual(self.claim('next')['resources'], ['build'])
 
+    def other_claim(self, **options):
+        return self.cli('claim', 'other', '--domains', 'other', '--paths', 'Other', **options)
+
+    def test_queue_claim_waits_for_disjoint_local_claim_without_consuming_ticket(self):
+        self.request('waiter', 'ticket-1', '--apply')
+        legacy = self.other_claim()
+        self.claim('waiter', '--queue-ticket', 'ticket-1', code=2, error='WAIT: managed resource')
+        self.assertTrue(resource_queue.ready(self.shared, 'ticket-1', 'waiter', 'build'))
+        self.assertEqual(self.rows('SELECT run FROM active_claims'), [(legacy['run'],)])
+        self.assertEqual(self.rows('SELECT * FROM slots'), [])
+        self.release('other', legacy)
+        managed = self.claim('waiter', '--queue-ticket', 'ticket-1')
+        (self.root / 'Assets').write_bytes(b'managed work')
+        self.release('waiter', managed, '--process-exit', 'fixture:exited')
+
+    def test_disjoint_claim_waits_for_local_managed_claim_but_can_use_linked_checkout(self):
+        linked = self.linked()
+        self.request('waiter', 'ticket-1', '--apply')
+        managed = self.claim('waiter', '--queue-ticket', 'ticket-1')
+        self.other_claim(code=2, error='WAIT: managed resource')
+        other = self.other_claim(project=linked)
+        (linked / 'Other').write_bytes(b'independent work')
+        self.release('waiter', managed, '--process-exit', 'fixture:exited')
+        self.release('other', other, project=linked)
+
+    def test_unmanaged_disjoint_claims_can_share_checkout(self):
+        legacy = self.claim('legacy')
+        other = self.other_claim()
+        self.release('legacy', legacy)
+        self.release('other', other)
+
     def test_preview_does_not_enable_and_apply_prevents_bypass(self):
         preview = self.request('waiter', 'request-1')
         self.assertEqual(preview['mode'], 'preview')

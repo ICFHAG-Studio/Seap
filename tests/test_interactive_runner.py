@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from integrations.unreal.interactive.__main__ import main
 from integrations.unreal.interactive.runner import approve, run
@@ -208,8 +208,62 @@ class RunnerTests(unittest.TestCase):
         self.assertNotIn('pid', proof)
         self.assertFalse((self.root / 'evidence').exists())
 
+    def test_native_binding_mismatch_never_triggers_or_clicks(self):
+        if sys.platform != 'win32':
+            self.skipTest('Windows native runner branch')
+        self.exe = self.root / 'simulated.exe'
+        self.exe.write_bytes(b'never executed')
+        self.exe_digest = hash_file(self.exe, Clock(10))
+        backend = Mock()
+        child = backend.new_child.return_value
+        child.pid = 42
+        child.poll.return_value = None
+        child.wait.return_value = 1
+        backend.locate.return_value = None
+        backend.verify_binding.side_effect = Refused('child desktop binding does not match')
+
+        def ready(child, argv, *, executable, cwd, env, output):
+            Path(argv[-1].split('=', 1)[1]).write_text(
+                f"SEAP-INTERACTIVE {env['SEAP_INTERACTIVE_RUN_ID']} ready\n", encoding='ascii')
+
+        backend.launch.side_effect = ready
+        with patch('integrations.unreal.interactive.win32.WindowsBackend', return_value=backend), \
+                patch('integrations.unreal.interactive.runner.subprocess.Popen') as popen:
+            popen.side_effect = AssertionError('native path must not use Popen')
+            proof = run(self.plan('ok'))
+        self.assertEqual(proof['status'], 'FAIL', proof)
+        self.assertFalse(proof['native_dialog_verified'])
+        self.assertIn('child desktop binding', proof['reason'])
+        self.assertFalse((self.root / 'evidence/trigger.request').exists())
+        backend.verify_binding.assert_called_once()
+        backend.click.assert_not_called()
+        child.kill.assert_called_once()
+        child.wait.assert_called_once_with(timeout=5)
+        child.close.assert_called_once()
+
     def test_result_must_be_observed_not_inferred_from_click(self):
         self.exercise('wrong_result', 'FAIL', 1, 'unexpected result')
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows native runner branch')
+    def test_native_cleanup_timeout_invalidates_proof_and_closes_handles(self):
+        import subprocess
+
+        self.exe = self.root / 'simulated.exe'
+        self.exe.write_bytes(b'never executed')
+        self.exe_digest = hash_file(self.exe, Clock(10))
+        backend = Mock()
+        child = backend.new_child.return_value
+        child.pid = 42
+        child.poll.return_value = None
+        child.wait.side_effect = subprocess.TimeoutExpired('owned child', 5)
+        with patch('integrations.unreal.interactive.win32.WindowsBackend', return_value=backend), \
+                patch('integrations.unreal.interactive.runner._scenario'):
+            proof = run(self.plan('ok'))
+        self.assertEqual(proof['status'], 'FAIL', proof)
+        self.assertFalse(proof['native_dialog_verified'])
+        self.assertIn('timed out', proof['cleanup_error'])
+        child.kill.assert_called_once()
+        child.close.assert_called_once()
 
     def test_control_cannot_predate_probe(self):
         self.exercise('early_control', 'FAIL', 1, 'before control request')
