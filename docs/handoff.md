@@ -50,4 +50,94 @@ Next: Run the round trip on the same artifact and compare both IDs.
 
 A crash is a failure of the run, not evidence that a specific assertion failed.
 
+## Plan verification and preflight acceptance checks
+
+Run `python -B -m pipeline.evidence_plan` from a SEAP checkout that contains the planner, with Python 3.11 or newer. Give it a schema 1 JSON request: the frozen candidate identity, checks for each task, distinct interaction checks for a group, and a current availability snapshot. For each task and interaction, declare the execution method, responsible role, repository-relative scope, required resources, capabilities, conditions and dependencies.
+
+The preflight is executable; the acceptance checks themselves are not run by the planner. It compares the requested method, scope and capabilities with the role's declared offer, looks for the named resources and requires every named condition to be `true`. A dependency names a task or interaction, not an individual task check. It needs a completion receipt with `source: "observed"`, `verdict: "PASS"` and the exact candidate commit and tree, with its own dependencies confirmed. Unknown dependencies and cycles are invalid input.
+
+Read `preflight` for each task's and interaction's status and blockers. Exit `0` (`READY`) means the selected checks are executable according to the supplied snapshot; exit `1` (`BLOCKED`) means to inspect `reason` and the blockers, resolve the prerequisites with their owners, then refresh the request. Exit `2` (`ERROR`) means to fix the input before retrying. A blocked check is not waived. The returned `plan` is the complete input to `pin` and `verify`; `selected_checks` is only a scheduling recommendation, never a replacement for the plan.
+
+For a real handoff, add `--project ROOT` after the request path. Use Git on `PATH` and point `ROOT` at the clean, frozen worktree root with its approved project settings. This checks the exact commit and tree, requires the SEAP verification provider and permitted group size, and checks any required Unreal `ue` descriptor identity. Use the same harness selection as for `pin` and `verify` (`--harness hermes` after the request path if selected explicitly). Without `--project`, `READY` is only a snapshot consistency result. In either case the planner cannot authenticate the snapshot, reserve resources, grant scope or authority, dispatch work, approve anything, observe execution or waive a gate. Follow the [evidence workflow](workflow.md#check-the-evidence) for independent approval and final verification.
+
+### Run a disposable preflight
+
+Save this synthetic request as `request.json` in a disposable scratch directory outside the checkout. The commit and tree are placeholders of the correct shape, not a real candidate, and there are no approvals or completion receipts.
+
+```json
+{
+  "schema": 1,
+  "candidate": {
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "engine": "Python",
+    "target": "records"
+  },
+  "tasks": {
+    "import": {
+      "checks": ["Import"],
+      "method": "manual",
+      "role": "qa",
+      "scope": ["src/records"],
+      "resources": ["test-slot"],
+      "capabilities": ["records"],
+      "conditions": ["fixture-ready"],
+      "depends": []
+    },
+    "export": {
+      "checks": ["Export"],
+      "method": "manual",
+      "role": "qa",
+      "scope": ["src/records"],
+      "resources": ["test-slot"],
+      "capabilities": ["records"],
+      "conditions": ["fixture-ready"],
+      "depends": []
+    }
+  },
+  "interactions": {
+    "RoundTrip": {
+      "method": "manual",
+      "role": "qa",
+      "scope": ["src/records"],
+      "resources": ["test-slot"],
+      "capabilities": ["records"],
+      "conditions": ["fixture-ready"],
+      "depends": []
+    }
+  },
+  "available": {
+    "roles": {
+      "qa": {
+        "methods": ["manual"],
+        "scope": ["src"],
+        "capabilities": ["records"]
+      }
+    },
+    "resources": ["test-slot"],
+    "conditions": { "fixture-ready": true },
+    "completed": {}
+  }
+}
+```
+
+From the SEAP checkout in a POSIX shell, set `SCRATCH` to the absolute path of that directory and run the read-only preview (no Git project required):
+
+```sh
+python -B -m pipeline.evidence_plan "$SCRATCH/request.json"
+```
+
+Expect `advisory_only: true`, `status: "READY"`, `mode: "FULL"`, and `selected_checks: ["Import", "Export", "RoundTrip"]`, with exit `0`. In the scratch request only, change `available.resources` to `[]` and rerun. Expect exit `1` with `preflight.RoundTrip.blockers` equal to `{"resources": ["test-slot"]}`, an empty `selected_checks`, and the same complete `plan`. Restore the resource in the scratch request to reproduce `READY`. Neither result is evidence that any check ran.
+
+### Repeat missing evidence only
+
+Record the planner's `execution_fingerprint` with the original execution. To request `EVIDENCE_ONLY`, add a `repeat` object to the request and supply `--project ROOT`. The repeat requires all of the following:
+
+- `approved_pin`: the fingerprint independently recorded at approval of the unchanged complete plan and candidate under the same toolkit, effective settings and provider selection. Computing a pin is not approval.
+- `execution_fingerprint`: the value recorded with the prior execution, matching the unchanged task and interaction declarations. Do not backfill it from a new run.
+- `report`: the prior report in `verify` format. It must assess as `NOT RUN` against that pin, with only missing or explicitly `NOT RUN` checks outstanding. A failed build, failed check, runtime incident, blocked report or already passing report is not eligible.
+- `build`, `qa` and `artifact`: separate, trustworthy observations of the build, the artifact loaded for QA and the artifact now available to repeat. Each must contain `source: "observed"`, `commit`, `tree`, `engine`, `target`, `binary` (the matching artifact SHA-256) and `ue` when required. Do not copy expected values to manufacture observations.
+
+The planner reruns preflight for the missing checks and recommends only those checks if their prerequisites are met. If it blocks, stop and resolve the cause; changed identities or requirements need fresh review and evidence, not a narrower plan. Preserve prior results and failures, add only newly observed results, and run `verify` against the **full** plan using the independently recorded approved pin. An evidence-only recommendation is not a passing report or permission to land.
+
 [Back to SEAP](../README.md)

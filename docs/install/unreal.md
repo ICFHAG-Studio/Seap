@@ -27,6 +27,8 @@ Stop workers and release all claims first. Preview uninstall with the same proje
 
 Follow the [shared workflow](../workflow.md) with the [UE plan](../examples/ue-plan.json) and [UE report](../examples/ue-report.json). A tracked `.uproject` anywhere in the candidate tree requires this format. Use the Git root for `pin` and `verify`, even for a nested project.
 
+Use the [acceptance preflight planner](../handoff.md#plan-verification-and-preflight-acceptance-checks) to check declared prerequisites before running acceptance checks. The separate [opt-in native modal QA runner](../../integrations/unreal/interactive/README.md) documents its isolated Windows desktop prerequisites and proof. Its preview or simulated fixture is not native QA evidence, and a native proof is only an attachment to the full report. Neither the project installer nor the planner provisions or runs it.
+
 - In `ue`, select the exact tracked `descriptor` path relative to the root (case-sensitive, `/` separators), `descriptor_sha256` of its bytes including BOM and line endings, and `engine_association` from `EngineAssociation` (retain an empty string; use `null` if absent). Select explicitly even for a single descriptor. The plan's `engine` is the intended engine build, not its association label.
 - Both `build` and `qa` must report their independently observed `ue`, `engine` and `target`. Record logs, loaded artifact and editor instance in the handoff. Include crashes and blocking ensures in `incidents`. Preview output is not execution evidence.
 

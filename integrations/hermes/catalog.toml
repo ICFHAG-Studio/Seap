@@ -18,7 +18,8 @@ documentation_engineer = ["seap-context", "seap-kanban", "seap-workspace", "seap
 researcher = ["seap-context", "seap-kanban", "seap-research", "seap-game", "seap-ue-cpp", "seap-ue-net", "seap-ue-mass", "seap-ue-presentation", "seap-ue-agents", "seap-ue-content", "seap-ue-modules", "seap-ue-cook", "seap-ue-editor"]
 hermes_steward = ["seap-context", "seap-kanban", "seap-gates", "seap-workspace", "seap-hermes-audit", "seap-debug", "seap-docs"]
 
+# Compatibility names retain their existing role selections and base dependency.
 [board]
 seap-kanban = "For board work use"
-seap-kanban-sizing = "Before board dispatch use"
-seap-kanban-rework = "On rejection use"
+seap-kanban-sizing = "Compatibility route for sizing"
+seap-kanban-rework = "Compatibility route for rework"

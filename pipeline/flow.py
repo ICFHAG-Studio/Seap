@@ -68,13 +68,17 @@ def prepare_registry(con, schema, path, tables):
 
 
 def reserve(db, owner, tags, paths, resources, limit, *, base=None, run=None, shared=None, isolated=None,
-            check_route=None):
+            check_route=None, tickets=(), checkout=None):
+    from . import resource_queue
+
     if not owner.strip() or not tags or not paths:
         raise ValueError('Unresolved owner, tags or paths')
     if any(not re.fullmatch('[a-z][a-z0-9_-]*', t) for t in tags + resources):
         raise ValueError('Invalid claim identifier')
     if shared is not None and not run:
         raise ValueError('Expected a run identifier for a shared claim')
+    if tickets and (shared is None or not base):
+        raise ValueError('Queue tickets require a shared Git claim with a recorded base')
     keys = [path_key(p) for p in paths]
     if isolated and shared is None:
         raise ValueError('Isolation requires a shared Git registry')
@@ -121,6 +125,7 @@ def reserve(db, owner, tags, paths, resources, limit, *, base=None, run=None, sh
                 raise ValueError(f'WAIT: held by {other}')
             held_slots.update(slots)
         if shared is not None:
+            generations = resource_queue.check_claim(con, owner, resources, tickets, checkout)
             for slot in resources:
                 if slot in held_slots or con.execute(
                         'SELECT 1 FROM repository.slots WHERE name=?', (slot,)).fetchone():
@@ -128,9 +133,13 @@ def reserve(db, owner, tags, paths, resources, limit, *, base=None, run=None, sh
                 con.execute('INSERT INTO repository.slots VALUES (?,?)', (slot, run))
             con.execute('INSERT INTO repository.active_claims VALUES (?,?,?,?)', (run, owner, payload, limit))
         con.execute('INSERT INTO claims VALUES (?,?)', (owner, payload))
+        if shared is not None:
+            resource_queue.consume(con, generations, run)
 
 
-def claim_record(db, owner, run, remove=False, shared=None):
+def claim_record(db, owner, run, remove=False, shared=None, *, project=None, process_exit=None):
+    from . import resource_queue
+
     with closing(sqlite3.connect(db)) as con, con:
         attach(con, shared)
         con.execute('BEGIN IMMEDIATE')
@@ -138,18 +147,24 @@ def claim_record(db, owner, run, remove=False, shared=None):
         if not row or len(record := json.loads(row[0])) not in (5, 6) or record[4] != run:
             raise ValueError('Unknown or stale claim')
         if remove:
+            resources = set()
             if shared is not None:
+                resources = resource_queue.managed(con, record[2])
+                if resources:
+                    resource_queue.record_release(con, db, project, owner, run, record, resources, process_exit)
                 removed = con.execute('DELETE FROM repository.active_claims WHERE run=? AND owner=? AND payload=?',
                                       (run, owner, row[0])).rowcount
                 count = con.execute('DELETE FROM repository.slots WHERE run=?', (run,)).rowcount
                 if removed != 1 or count != len(record[2]):
                     raise ValueError('Shared claims changed; inspect before release')
             con.execute('DELETE FROM claims WHERE owner=?', (owner,))
+            if resources:
+                resource_queue.report_release(con, resources)
         return record[:5]
 
 
-def release(db, owner, run=None, shared=None):
-    claim_record(db, owner, run, remove=True, shared=shared)
+def release(db, owner, run=None, shared=None, *, project=None, process_exit=None):
+    claim_record(db, owner, run, remove=True, shared=shared, project=project, process_exit=process_exit)
 
 
 def names(items):

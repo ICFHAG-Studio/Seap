@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- `pipeline.coordination` provides preview-first commands to record waits, route them to owners, and reconcile delivery and resume receipts. Live delivery and resume require an explicitly selected, independently verified host adapter. See [coordination rollout](docs/workflow.md#stage-the-coordination-rollout).
+- `resource-queue` adds opt-in FIFO tickets for shared resources across linked worktrees. Managed claims consume head tickets; release requires a clean audit and a reference to observed process exit. Readiness events do not grant claims or launch work.
+- `pipeline.evidence_plan` preflights task and interaction checks and can recommend repeating only missing evidence for an unchanged, approved candidate and artifact. It does not run checks or waive them; `pin` and `verify` still use the full plan. See [verification preflight](docs/handoff.md#plan-verification-and-preflight-acceptance-checks).
+
 ### Changed
 
 - `python install.py PATH` now handles first install and receipt-driven updates for generic and Unreal projects and eligible native Hermes copy installs. Review with `--preview` or `--diff`. Three-way text updates use a proven local base; conflicts stay in separate result files until resolved. See [updates and recovery](docs/install.md#updates).
@@ -11,6 +17,12 @@
 - Removed `install.py --update`. Drop the flag from scripts and rerun the same installer against the target; use `--apply` only for explicit non-interactive application.
 
 - Removed SEAP submodule delivery and the SHA-256-to-SHA-1 snapshot exporter. Use a [verified external checkout](docs/install.md#use-a-verified-external-checkout) or a pinned copy for CI and QA. See the [migration note](docs/install/submodule.md) for older receipts and project gitlinks.
+
+### Compatibility and rollout
+
+- Manual handoffs and ordinary claims for unmanaged resources remain available. Existing claims can still be audited and released if provider settings are invalid. Unsupported coordination routes stay blocked rather than falling back automatically; no idle polling or automatic dispatch is added.
+- Before enabling FIFO, pause writers and new claims, release active claims in their original checkouts, and align all linked-worktree controllers. The first applied request opts that resource in permanently in the shared registry; an empty queue does not permit downgrade. See [FIFO rollout and drain](docs/workflow.md#enable-and-drain-a-resource-fifo).
+- See the [opt-in Unreal interactive runner guide](integrations/unreal/interactive/README.md) for prerequisites and evidence limits. Runner evidence is a QA attachment, not a substitute for the full verification report.
 
 ## 0.1.0
 

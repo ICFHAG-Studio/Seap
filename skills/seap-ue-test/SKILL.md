@@ -1,6 +1,6 @@
 ---
 name: seap-ue-test
-description: "Automation discovery, latent assertions and PIE; Headless automation -> `references/headless.md`"
+description: "Automation discovery, latent assertions, PIE and agent-first UI acceptance; Headless automation -> `references/headless.md`"
 ---
 
 # Automation discovery, latent assertions and PIE
@@ -11,4 +11,4 @@ Create a fresh report directory. Confirm map and world readiness, perform one ac
 
 Compare discovered, started and finished tests. Queue empty may mean zero matches. Preserve crashes, failed assertions and incomplete cases separately. A headless run cannot prove rendering or local input. Record engine, binary, arguments, test and artifact per case.
 
-See [headless diagnostics](references/headless.md) for early exit and lingering processes, or the [worked procedure](references/field-guide.md) for fixture design.
+See [headless diagnostics](references/headless.md) for early exit and lingering processes, the [worked procedure](references/field-guide.md) for fixture design, and [agent-first UI acceptance](references/ui-acceptance.md) for interaction, rendering and local input.

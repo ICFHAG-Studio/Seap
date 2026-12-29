@@ -103,7 +103,7 @@ After the approved change, rerun the preflight. With this file, both `--check ta
 
 ### Change providers safely
 
-With the owner's approval, stop writers and pause new claims in all participating roots. Use `audit` and then `release` for each active SEAP claim in its original root with its original run ID. Review unexpected changes before release and confirm all claims and resource slots have been released. Existing receipts can still be audited and released if the provider configuration is invalid; do not delete state to clear them. Apply the approved settings, rerun the preflight in each root, and resume only when the intended routes are confirmed. This is a coordinated change, not live enforcement against other writers or host actions.
+With the owner's approval, stop writers and pause new claims in all participating roots. Use `audit` and then `release` for each active SEAP claim in its original root with its original run ID. For managed resources, follow the [FIFO drain and exit-proof procedure](#enable-and-drain-a-resource-fifo) before changing the route. Review unexpected changes before release and confirm all claims and resource slots have been released. Existing receipts can still be audited and released if the provider configuration is invalid; do not delete state to clear them. Apply the approved settings, rerun the preflight in each root, and resume only when the intended routes are confirmed. This is a coordinated change, not live enforcement against other writers or host actions.
 
 `pin` binds the effective provider snapshot (version, selected harness and all four values). Changing the harness or any effective value requires a fresh pin, approval and evidence. Comments or overrides that leave the snapshot unchanged do not change the provider portion of the pin.
 
@@ -136,6 +136,167 @@ Both claim modes are cooperative reservations, not permission or enforcement aga
 **Before upgrading:** Before enabling this version, stop all writers and pause new claims in the main checkout and every linked worktree. Use the old version and each original checkout and run ID to release all active claims, including ones with no named resources. Confirm there are no active local claims or shared resource slots, then switch every checkout to the new version before resuming. Do not mix versions or delete claim databases to migrate or resolve contention. Use the same canonical names and stop all writers before uninstall. Stop before scope expansion. Keep build outputs and runtime instances separate. Independent clones and machine-wide resources need external coordination. Use parallel writes only with project policy approval.
 
 For a new writing card, `workspace ordinary` recommends an isolated worktree, never the shared checkout. `workspace assigned` returns WAIT: the disk probe cannot attest to ownership. Before reusing a tree verify the live chain, previous writer's release, assigned branch and exact commit/tree separately. Read-only inspections need no extra tree. These decisions are advisory, not allocation. The landing owner resolves conflicts and revalidates changes. Count linked trees, check the actual destination with `--volume PATH`, estimate LFS, binaries, intermediates and cache, include concurrent reservations and recheck before allocation. An unknown estimate for writing means wait. No automatic creation, archive or removal. Name the cleanup owner and preserve unmerged work.
+
+## Stage the coordination rollout
+
+These interfaces can be exercised locally; their presence does not establish live host support. Keep the existing manual workflow unless the project owner approves the next stage and its recovery path.
+
+1. **Manual baseline.** Verify settings, providers, claims and evidence on the assigned roots. Keep one Git and landing owner. Use the [acceptance preflight planner](handoff.md#plan-verification-and-preflight-acceptance-checks) to identify missing prerequisites, not to grant authority or replace evidence.
+2. **Event-driven waits.** Exercise preview and a disposable host first. Enable live delivery or resume only for an explicitly selected, independently verified adapter that meets the contract below. An unsupported or unreachable host stays blocked: preserve state and make an explicit handoff to the owner. Do not switch providers, reroute to a human, clear a hold or launch work as a fallback.
+3. **Managed resources.** After draining claims and aligning controller versions, explicitly opt in a selected canonical resource with its first applied request. Exercise FIFO, cancellation, exit and audit, then event recovery. An outbox event can wake a verified consumer; it cannot grant a claim or resume authority. Keep consumption manual if there is no verified event adapter.
+
+Neither interface runs a scheduler, polls while idle, discovers hosts, makes model calls or bridges automatically to the other. Invoke it for a relevant authenticated event, or a deliberately bounded recovery wake-up. Do not loop on local `pending`, `events` or `ready` output.
+
+To pause the wait stage, stop admitting new holds and initiating deliveries or transitions. Reconcile in-flight operation keys with the same host, including keys on retired holds, before handing control back. Keep the local database and host receipts together; if the host is unavailable, leave the affected work blocked and name the recovery owner.
+
+### Host trust and the wait lifecycle
+
+[`pipeline.coordination`](../pipeline/coordination.py) stores waits and operation keys in a dedicated SQLite file, one per coordination domain, shared by its authorized controllers. Protect that file, its parent, the event inputs and the host's durable receipts. The database is local history, not live host authority. The adapter authenticates events, canonicalizes identity and checks current policy and provenance; a JSON principal or role label is not authentication. `--host MODULE:FACTORY` imports and runs Python code in the controller process. Use only a reviewed, explicitly selected no-argument factory from a trusted import path, never a value derived from an event. No provider selection implies this capability.
+
+1. On a trusted hold event, `park` then `deliver` the exact reference. A hold binds project, board, task, run, workspace, commit, tree and remaining check (plus epic when used). Use a distinct lineage for concurrent holds and a higher version for re-parking or a changed binding. Do not recycle lineages. Dependency and coordination waits route to `orchestrator`, design to `architect`, evidence to `qa_engineer`, infrastructure to `dev_ops`, and only `operator_choice` to `human`. Delivery does not clear the wait; retry only on a relevant observation or bounded recovery, using the stored idempotency key and durable readback.
+2. Ingest the hold before `answer`. The first authorized explicit answer must use an allowed choice, immutable source provenance and the exact hold/version. Keep answer event IDs stable per project and board; replay of identical content is `DUPLICATE`, not another answer. Missing or stale holds do not bank answers for future work. Separately, `record-decision` accepts an authorized, expiring resolution for a policy-bound topic and scope (project, optionally epic, then board/task, commit/tree and run as applicable). `revoke-decision` takes the recorded `id` and revoking `source`. Reuse requires a matching scope and choice and current authorization on both original scope and target. An explicit answer takes precedence; conflicting applicable decisions block automatic selection. Reuse is not standing permission or a waiver of the pinned check.
+3. On an answer, decision or readiness event, call `resume` for affected holds. It requires the exact fresh host identity, the sole unresolved hold, eligibility, no other blockers and no queued or active execution. A bounded, synchronous, non-reentrant host operation must atomically compare the current revision and recheck authority, choice and expiry while applying the answer and transition for that key. Host operations must deduplicate effects, not just replies. Fence any uncommitted transition on timeout or controller death; no delayed apply after losing authorization. Durable readback must distinguish definitely no effect from unknown or in-flight work.
+4. Reconcile on host receipt or run observations with the same host and stored key. `PENDING` (`AWAITING_RECEIPT`) is uncertain; `LANDED` (`AWAITING_RUN`) is a transition, not execution. Only `STARTED` with a causally linked, distinct run on the same pinned identity and remaining check yields `RESUMED`. That is not QA or landing approval. On cancellation, ingest `retire` for the exact reference; even retired or superseded holds with uncertain resume intent need receipt reconciliation. Stop on missing/regressed receipts or identity drift; don't delete the database, replay blindly, or invent a replacement run. `status` and `pending` inspect only local observations.
+
+### Exercise wait commands in scratch
+
+Run from the SEAP checkout with Python 3.11+ in a POSIX shell. Set `SCRATCH` to an absolute, fresh private directory outside the checkout. This example uses the single-controller [test fixture](../tests/test_coordination_host.py), which simulates host state and a later run. It does not authenticate real sources or test a live adapter. Never load it on real coordination state.
+
+Save this synthetic event as `park.json` in `SCRATCH`:
+
+```json
+{
+  "ref": {
+    "project": "demo",
+    "board": "fixture",
+    "task": "T",
+    "hold": "review",
+    "version": 1
+  },
+  "identity": {
+    "project": "demo",
+    "board": "fixture",
+    "task": "T",
+    "run": "original",
+    "workspace": "scratch",
+    "commit": "fixture-commit",
+    "tree": "fixture-tree",
+    "remaining_check": "round-trip"
+  },
+  "reason": "evidence",
+  "topic": "fixture-check",
+  "choices": ["standard"]
+}
+```
+
+Preview first. Expect `PREVIEW` with owner `qa_engineer`, then empty `delivery` and `resume` lists and no database created. Global `--db`, `--apply` and `--host` precede the command. `status`, `retire`, `deliver` and `resume` take just the reference JSON, not the whole wait.
+
+```sh
+python -B -m pipeline.coordination --db "$SCRATCH/waits.db" park "$SCRATCH/park.json"
+python -B -m pipeline.coordination --db "$SCRATCH/waits.db" pending
+```
+
+Save this fixture setup as `seed_wait.py` in `SCRATCH`. Run the remaining wait commands in a disposable shell so the test import path is not retained.
+
+```python
+import json
+import sys
+from pathlib import Path
+
+scratch = Path(sys.argv[1])
+wait = json.loads((scratch / "park.json").read_text(encoding="utf-8"))
+ref = wait["ref"]
+answer = {
+    "event": "answer-1",
+    "ref": ref,
+    "source": {"principal": "qa_engineer", "reference": "signed:test-only"},
+    "choice": "standard",
+}
+host = {
+    "token": "revision-1",
+    "identity": dict(wait["identity"], epic=None),
+    "holds": [ref],
+    "eligible": True,
+    "blocked": False,
+    "active": False,
+    "deliveries": {},
+    "receipts": {},
+    "landed_answers": [],
+}
+for name, payload in {"ref": ref, "answer": answer, "host": host}.items():
+    with (scratch / f"{name}.json").open("x", encoding="utf-8") as stream:
+        json.dump(payload, stream)
+```
+
+```sh
+python -B "$SCRATCH/seed_wait.py" "$SCRATCH"
+export PYTHONPATH="$(python -B -c 'from pathlib import Path; print(Path("tests").resolve())')"
+export COORDINATION_TEST_HOST="$SCRATCH/host.json"
+```
+
+Run one command at a time. Expect `PARKED`, `DELIVERED`, `ANSWERED`, `RESUMED`, then `state: "resumed"`, `receipt: "STARTED"` and `actual.run: "later"`. Park and retire ingest trusted events without loading a host; the other mutations require the explicit factory. The CLI exits `0` for a returned outcome (even `DENIED`, `STALE` or an unconfirmed transition) and `2` for command errors. Read the JSON status. If uncertain, inspect local status and reconcile the exact key with the same host, not a replacement factory.
+
+```sh
+python -B -m pipeline.coordination --db "$SCRATCH/waits.db" --apply park "$SCRATCH/park.json"
+python -B -m pipeline.coordination --db "$SCRATCH/waits.db" --apply --host test_coordination_host:host_factory deliver "$SCRATCH/ref.json"
+python -B -m pipeline.coordination --db "$SCRATCH/waits.db" --apply --host test_coordination_host:host_factory answer "$SCRATCH/answer.json"
+python -B -m pipeline.coordination --db "$SCRATCH/waits.db" --apply --host test_coordination_host:host_factory resume "$SCRATCH/ref.json"
+python -B -m pipeline.coordination --db "$SCRATCH/waits.db" status "$SCRATCH/ref.json"
+```
+
+### Enable and drain a resource FIFO
+
+The queue uses the Git common `seap-resources.db` across linked worktrees. Independent clones do not share it. It requires file-backed SQLite with on-disk rollback journals and full sync for queue writes and attached claim/release transactions; do not enable WAL for these registries. The **first applied request permanently manages that resource** in this registry. Preview does not opt in. Cancelling or consuming all tickets does not opt out. There is no lease expiry, force release or supported reset/downgrade to an older controller that ignores tickets.
+
+Before enabling, pause admissions and writers across the main and all linked worktrees. With the original controller, audit and release each active claim (including claims with no resource) in its original root with its original owner and run. Confirm no active local receipts or shared slots; align every controller and verify the `seap` workspace route before resuming. Do not mix queue-aware and older controllers. If a resource was opted in while still held, even an older claim for that now-managed resource needs the managed release procedure below. If an unsupported controller or host cannot provide safe cleanup, leave reservations intact and escalate; do not switch routes to bypass them.
+
+Once enabled, tickets are retained and bound to owner, resource and original checkout. FIFO order is the generation of the committed request, not arrival at a notifier. A pending head with a free slot can claim only if the ordinary route, scope and capacity checks also pass; give `claim` one distinct `--queue-ticket` per managed resource, including those added by routing. Claim acquisition consumes the tickets and reserves the resources atomically. Reusing the matching request ID does not issue a new generation. A cancelled or consumed ticket is never reusable for new work.
+
+To drain after enabling, pause new requests and claims, cancel pending tickets in their original roots with the matching owner and resource, and let active work stop before auditing and releasing with a queue-aware controller. A consumed ticket cannot be cancelled. Confirm no live users, claims, slots or pending tickets before a coordinated change. Keep the registry, retained events and release records; an empty queue is still managed. `resource-queue` is gated by the selected workspace provider; `audit` and `release` remain available for existing receipts when provider or project settings are invalid. If configuration blocks queue operations, stop and reconcile it with the project owner rather than bypassing the gate.
+
+### Exercise the resource queue in scratch
+
+From the SEAP checkout with Python 3.11+, Git and a POSIX shell, set `ROOT` to the absolute root of a fresh disposable Git repository with a clean `HEAD`, the default TOML pair, `.seap/state/` ignored, and a task-compass row `assets` with tag `assets`, path `Assets` and resource `build`. Use the default `seap` workspace provider. Do not run the fixture in an active worktree.
+
+Run the preview separately: expect `mode: "preview"`, `state: "absent"` and no database created. Then apply the requests and read the outbox: the first is `pending` with `ready: true`, the second has a higher generation and `ready: false`; expect one `head-ready` event for `demo-1`. Keep the event `id` as the consumer cursor after processing it, separately from the ticket generation.
+
+```sh
+python -B -m pipeline --project "$ROOT" resource-queue request build first --ticket demo-1
+```
+
+```sh
+python -B -m pipeline --project "$ROOT" resource-queue request build first --ticket demo-1 --apply
+python -B -m pipeline --project "$ROOT" resource-queue request build second --ticket demo-2 --apply
+python -B -m pipeline --project "$ROOT" resource-queue events --after 0 --limit 1
+```
+
+Run the first command below separately: the tail is rejected with `WAIT` and exit `2`. Then recheck and claim the head; save the returned `run` as `RUN`. A successful claim is a reservation, not a launch. `events` reads retained observations, not current readiness; a delivered event may already be stale. Check `ready: true` in the matching request preview and confirm the project prerequisites before claiming; the claim revalidates under the write lock.
+
+```sh
+python -B -m pipeline --project "$ROOT" claim second --domains assets --paths Assets --queue-ticket demo-2
+```
+
+```sh
+python -B -m pipeline --project "$ROOT" resource-queue request build first --ticket demo-1
+python -B -m pipeline --project "$ROOT" claim first --domains assets --paths Assets --queue-ticket demo-1
+```
+
+Before any real managed release, the coordinator must observe that the exact worker and any resource-using child processes have exited, and record that observation in the approved evidence store. `--process-exit` is a reference to that evidence, not a PID probe: CLI validation does not authenticate the reference or stop processes. Do not use a completion message, launch acknowledgement or elapsed time as exit proof. In this no-worker fixture only, the literal below represents a synthetic observation. Set `CURSOR` to the first event's `id`. Audit should exit `0` with no unexpected paths. Release from the original root with the original owner and run; it independently reruns audit, records the exit reference and audit, clears the reservation and emits the next ready head in one transaction. Expect a silent successful release, then an event for `demo-2`. Stop on an unexpected path, stale receipt, missing proof or other error; preserve the slot and investigate rather than editing state to pass audit.
+
+```sh
+python -B -m pipeline --project "$ROOT" audit first --run "$RUN"
+python -B -m pipeline --project "$ROOT" release first --run "$RUN" --process-exit fixture:no-worker-started
+python -B -m pipeline --project "$ROOT" resource-queue events --after "$CURSOR"
+```
+
+Cancel the remaining ticket: preview reports the current `pending` state, apply returns `cancelled`. For bounded recovery, `reconcile` previews missing events for current free heads; add `--apply` only after inspection to record them. It never releases a live claim. Both reconcile calls below should report an empty `missing_generations` list. Successful queue calls exit `0`; a blocked workspace provider exits `1`, and invalid input or registry errors exit `2`. Old events remain readable after cancellation; do not dispatch from them.
+
+```sh
+python -B -m pipeline --project "$ROOT" resource-queue cancel build second --ticket demo-2
+python -B -m pipeline --project "$ROOT" resource-queue cancel build second --ticket demo-2 --apply
+python -B -m pipeline --project "$ROOT" resource-queue reconcile
+python -B -m pipeline --project "$ROOT" resource-queue reconcile --apply
+```
 
 ## Review and verification
 

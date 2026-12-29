@@ -15,7 +15,7 @@ from .providers import AREAS, HARNESSES, checked_project, describe, resolve
 
 
 # Batch evaluates supplied events; it neither reserves a workspace nor dispatches work.
-PROVIDER_AREA = {'workspace': 'workspace', 'claim': 'workspace', 'pin': 'verification',
+PROVIDER_AREA = {'workspace': 'workspace', 'claim': 'workspace', 'resource-queue': 'workspace', 'pin': 'verification',
                  'verify': 'verification', 'review-workflow': 'verification', 'ue-build': 'verification'}
 
 
@@ -93,7 +93,7 @@ def execute(args):
                 print(json.dumps(dict(area=area, **blocked)))
             return 1
     # Existing receipts are recoverable even when provider or project policy is invalid.
-    if args.action not in ('release', 'audit'):
+    if args.action not in ('release', 'audit', 'resource-queue'):
         if args.action == 'actor':
             cfg = settings()
         elif args.action in ('workspace', 'ue-build'):
@@ -206,11 +206,25 @@ def execute(args):
     if (project / '.git').exists():
         common = Path(git(project, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
         shared = plain(common / 'seap-resources.db')
+    if args.action == 'resource-queue':
+        from . import resource_queue
+
+        if shared is None or Path(git(project, 'rev-parse', '--show-toplevel')).resolve() != project:
+            raise ValueError('Resource queue requires a Git worktree root')
+        if args.queue_action == 'events':
+            result = resource_queue.events(shared, after=args.after, limit=args.limit)
+        elif args.queue_action == 'reconcile':
+            result = resource_queue.reconcile(shared, apply=args.apply)
+        else:
+            result = resource_queue.request(shared, args.ticket, args.owner, args.resource, str(project),
+                                            apply=args.apply, cancel=args.queue_action == 'cancel')
+        print(json.dumps(result))
+        return 0
     if args.action in ('release', 'audit'):
         if not db.is_file():
             raise ValueError('No active claims database')
         if args.action == 'release':
-            release(db, args.owner, args.run, shared)
+            release(db, args.owner, args.run, shared, project=project, process_exit=args.process_exit)
             return 0
         _, keys, _, base, _ = claim_record(db, args.owner, args.run)
         result = audit(project, base, keys)
@@ -264,7 +278,7 @@ def execute(args):
     state.mkdir(parents=True, exist_ok=True)
     try:
         reserve(db, args.owner, tags, args.paths, sorted(resources), limit, base=base, run=run, shared=shared,
-                isolated=isolated, check_route=check_route)
+                isolated=isolated, check_route=check_route, tickets=args.queue_ticket, checkout=str(project))
     except ClaimRouteBlocked as exc:
         print(json.dumps(dict(area='workspace', status='BLOCKED', reason=str(exc))))
         return 1
@@ -330,10 +344,26 @@ def main():
     claim.add_argument('--domains', nargs='+', required=True)
     claim.add_argument('--paths', nargs='+', required=True)
     claim.add_argument('--resources', nargs='+', default=[])
+    claim.add_argument('--queue-ticket', action='append', default=[], help='One ticket per managed resource; repeat as needed')
     for action in ('release', 'audit'):
         command = commands.add_parser(action)
         command.add_argument('owner')
         command.add_argument('--run', required=True)
+        if action == 'release':
+            command.add_argument('--process-exit', help='Coordinator-observed exit reference for managed releases')
+    queue = commands.add_parser('resource-queue', help='Inspect or explicitly apply changes to a Git resource FIFO')
+    queue_commands = queue.add_subparsers(dest='queue_action', required=True)
+    for action in ('request', 'cancel'):
+        operation = queue_commands.add_parser(action)
+        operation.add_argument('resource')
+        operation.add_argument('owner')
+        operation.add_argument('--ticket', required=True)
+        operation.add_argument('--apply', action='store_true', help='Commit the action (otherwise read-only preview)')
+    queue_commands.add_parser('reconcile').add_argument('--apply', action='store_true',
+                                                        help='Record missing ready events (otherwise preview)')
+    events = queue_commands.add_parser('events')
+    events.add_argument('--after', type=int, default=0)
+    events.add_argument('--limit', type=int, default=100)
     commands.add_parser('pin').add_argument('plan', type=Path)
     review = commands.add_parser('review-workflow', help='Suggest a process improvement from one report, not approval')
     review.add_argument('--plan', type=Path, required=True)
