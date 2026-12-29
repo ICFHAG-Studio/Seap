@@ -388,8 +388,11 @@ class Coordination:
 
     @staticmethod
     def _other_open(con, ref):
+        # Keep uncertain intents fenced even after retirement/supersession.
+        # A superseded landed intent is receipt reconciliation only, not a hold.
         return con.execute('''SELECT 1 FROM waits WHERE task_key=? AND
-            (state='open' OR intent IS NOT NULL) AND NOT (hold=? AND version=?) LIMIT 1''',
+            (state='open' OR (intent IS NOT NULL AND receipt IS NOT 'LANDED'))
+            AND NOT (hold=? AND version=?) LIMIT 1''',
                            ref._key).fetchone() is not None
 
     @staticmethod

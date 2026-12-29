@@ -93,13 +93,15 @@ class ResourceWake:
             [reference, ref.task, ref.hold, ref.version], separators=(',', ':'))
         return Answer(event, ref, Source(QUEUE_PRINCIPAL, reference), binding.choice)
 
-    def wake(self, event_id: int, binding: ResourceBinding) -> str:
+    def wake(self, event_id: int, binding: ResourceBinding, *, require_delivery: bool = False) -> str:
         """Attempt one exact wake; return a guard or Coordination outcome.
 
         No cursor advancement, polling, reservation or host discovery. To retry
         a still-parked wait, call with the same trusted event and binding. If the
         hold is no longer applicable, reconcile outstanding operation receipts
         via Coordination, using a Host that enforces the same resource policy.
+        Hosts requiring resolver delivery can defer ingestion until the durable
+        delivery acknowledgement, without recording an answer event.
         """
         if not self._match(event_id, binding):
             return 'NO_MATCH'
@@ -109,6 +111,8 @@ class ResourceWake:
         status = self.coordination.status(wait.ref)
         if status is None or status.state != 'open':
             return 'STALE'
+        if require_delivery and not status.delivered:
+            return 'DELIVERY_PENDING'
         host = self.coordination.host
         if host is None:
             raise ValueError('Resource wake requires an authorized Host adapter')

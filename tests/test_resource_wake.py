@@ -19,6 +19,14 @@ class DeterministicHost:
         self.allowed = True
         self.observe = None
         self.condition = None
+        self.deliveries = set()
+
+    def delivery_status(self, key):
+        return key in self.deliveries
+
+    def deliver(self, key, wait):
+        assert wait == self.wait
+        self.deliveries.add(key)
 
     def authorize(self, action, source, scope, topic, choice, wait):
         return (self.allowed and action == 'answer' and source.principal == QUEUE_PRINCIPAL
@@ -174,6 +182,19 @@ class ResourceWakeTests(unittest.TestCase):
         self.assertTrue(self.coordination.status(self.ref).answered)
         self.assertEqual(self.host.applied, [])
         self.assertEqual(wake.wake(1, binding), 'NOT_READY')
+
+    def test_required_delivery_defers_ingestion_but_not_queue_validation(self):
+        wake, binding = self.wake_for(self.request())
+        self.host.allowed = False
+        self.assertEqual(wake.wake(2, binding, require_delivery=True), 'NO_MATCH')
+        self.assertEqual(wake.wake(1, binding, require_delivery=True), 'DELIVERY_PENDING')
+        self.assertFalse(self.coordination.status(self.ref).answered)
+        self.assertEqual(self.host.applied, [])
+        reopened = Coordination(self.coordination.database, self.host)
+        self.assertEqual(reopened.deliver(self.ref), 'DELIVERED')
+        self.host.allowed = True
+        self.assertEqual(ResourceWake(self.shared, reopened).wake(1, binding, require_delivery=True), 'RESUMED')
+        self.assertEqual(len(self.host.applied), 1)
 
     def test_host_policy_is_required(self):
         wake, binding = self.wake_for(self.request())

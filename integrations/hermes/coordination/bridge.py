@@ -72,6 +72,7 @@ class Policy(Protocol):
     def resolver(self, wait: Wait) -> str | None: ...
     def authenticated_answer(self, inbox: Inbox, reference: str) -> Answer | None: ...
     def attest_run(self, park: ParkRef, run: StartedRun) -> Identity | None: ...
+    def prior_worker_exited(self, park: ParkRef) -> bool | None: ...
 
 
 def _json(value):
@@ -251,7 +252,14 @@ class HermesHost:
                 or not self._matches(work, order)):
             return None
         return Snapshot(_json([ref.version, work.revision]), work.identity, (ref, *work.other_holds),
-                        True, work.blocked or observed.blocked_by_parent, False)
+                        True, work.blocked or observed.blocked_by_parent,
+                        not self._prior_worker_exited(park))
+
+    def _prior_worker_exited(self, park):
+        # Hermes clears the task PID on park. Only independent exact-run evidence
+        # can rule out a live worker or a launch that has not registered its PID.
+        check = getattr(self.policy, 'prior_worker_exited', None)
+        return callable(check) and check(park) is True
 
     def snapshot(self, ref):
         bound = self._load(ref)
@@ -351,6 +359,7 @@ class HermesHost:
             work = self.policy.current(park.task_id)
             return (self._matches(work, order) and not work.other_holds and not work.blocked
                     and _json([wait.ref.version, work.revision]) == expected.token
+                    and self._prior_worker_exited(park)
                     and self._resolution(order, wait, request.source) ==
                     Answer(request.answer_event, wait.ref, request.source, request.choice))
 
@@ -433,7 +442,7 @@ class HermesHost:
             return 'DENIED'
         if self._attempted(ref):
             return self.observe_run(ref)
-        return self.wake.wake(event_id, self._binding(order, self._wait(order, ref)))
+        return self.wake.wake(event_id, self._binding(order, self._wait(order, ref)), require_delivery=True)
 
     def recover(self, ref):
         """One exact recovery event; attempted native effects are readback only."""

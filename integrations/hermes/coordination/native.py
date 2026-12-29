@@ -22,8 +22,9 @@ Bridge contract (no dependency on pipeline.coordination):
   can recover the well-formed tagged receipt for the same park/key.
 * release(receipt, authorize=...) invokes native unblock under a connection-local
   veto. authorize must be a bounded, non-reentrant trusted predicate rechecking
-  the full request/policy (including expiry) under the host write lock. On
-  success persist the returned LandingReceipt privately. A duplicate release
+  the full request/policy (including expiry and independent prior-worker exit
+  evidence) under the host write lock. A scheduled task's cleared PID does not
+  establish exit. On success persist the returned LandingReceipt privately. A duplicate release
   is refused; reconcile the original key instead. No queuing or retry loop.
   Refused means veto/invalid input; treat Unconfirmed and unexpected native/IO
   errors as unavailable or uncertain, not proof that no commit occurred.

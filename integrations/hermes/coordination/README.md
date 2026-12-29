@@ -58,6 +58,17 @@ its import path are executable policy, never supplied by an event or model.
   immutable assignment, candidate pair and remaining check against trusted
   run evidence. Return an observed `Identity`, not the expected identity with
   a substituted run number. Native claim/spawn evidence alone is not enough.
+- `Policy.prior_worker_exited(park)` must return `True` only on trusted
+  evidence bound to that board, task and exact parked run: the run's worker
+  and any children that could still touch its workspace or resources have
+  exited, or the run verifiably never launched and cannot launch late. For
+  example, use the launch supervisor's exact process-exit and launch-fence
+  records, not a chat message, a bare PID check, a missing registration, or
+  the task's cleared PID after scheduling. Return `False` for a live or
+  in-flight worker and `None` if unknown. Missing evidence keeps the task
+  parked (`HOST_NOT_READY` if the answer is otherwise authorized); the
+  bridge rechecks exit evidence inside the native release veto. A caller
+  without independent launch/exit evidence must keep release manual.
 
 Policy calls must be bounded, synchronous, non-reentrant and read-only. Do not
 call the board, Coordination, the network or a model from the policy checks
@@ -97,6 +108,10 @@ The resource ticket and allowed condition choice come from the trusted park
 order. Resolver-produced answers cannot override a resource condition. Queue
 readiness and native release are not atomic across stores; readiness can be
 lost after the check. No event consumes the ticket or grants a reservation.
+If a matching ready event arrives before resolver delivery is acknowledged,
+`resource-ready` returns `DELIVERY_PENDING` without consuming the answer event
+ID. Retain the event for replay after `recover` reports `DELIVERED` for the
+same `ref`. Queue readiness and authorization are checked again on replay.
 The equivalent Python entry points have the same names with underscores.
 CLI exit 0 means the invocation returned a status, not that work resumed;
 inspect the JSON. Invalid input or an unavailable host returns exit 2.
@@ -122,6 +137,9 @@ answer-only result, lost acknowledgement, or foreign/unkeyed unblock (native
   fenced, unattributed operation.
 - `AWAITING_RUN`: an exact release was retained and verified, but no matching
   distinct claim and spawn with independent work attestation has been observed.
+  A new exact park can supersede that hold without discarding the older
+  `LANDED` receipt or asserting execution. A claim with no spawn is not
+  `STARTED`; use `observe-run` on the old reference for receipt readback.
   `RESUMED` means that specific execution was attested, not that the remaining
   check passed or that any Git landing is authorized.
 
@@ -146,4 +164,5 @@ python -B tests/test_hermes_bridge.py -v
 
 The suite uses real native API operations on disposable SQLite boards with
 synthetic trusted policy input. It does not test production ingress, live
-profiles, external Git/QA attestations, or actual worker execution.
+profiles, external Git/QA attestations, or actual Hermes worker execution.
+The worker-exit regression uses a disposable Python child process.
