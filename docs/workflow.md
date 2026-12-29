@@ -111,7 +111,7 @@ With the owner's approval, stop writers and pause new claims in all participatin
 
 Use the [seven-column task map](examples/task-compass.md) as the only routing source. Remove all `[routes]` tables from older settings after transferring their values.
 
-The sample importer and validator share a change area. The exporter is separate. Compare rows 1 and 2, then 1 and 3:
+From the SEAP checkout, run these read-only comparisons. Rows 1 and 2 (import and export) return `NO_TAG_CONFLICT` with exit `0`. Rows 1 and 3 (import and validation) share the `import` tag and return `WAIT` with exit `1`:
 
 ```sh
 python -m pipeline.compass docs/examples/task-compass.md --left 1 --right 2
