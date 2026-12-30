@@ -519,8 +519,14 @@ class Journal:
             record = flow.decode_json(line.decode('utf-8'))
             fields(record, 'sequence binding state checksum')
             digest = record.pop('checksum')
-            require(flow.pin(record) == digest and record['sequence'] == i
-                    and record['binding'] == binding, 'Landing report belongs to a different intent or is damaged')
+            recorded = record['binding']
+            require(flow.pin(record) == digest and record['sequence'] == i and isinstance(recorded, dict),
+                    'Landing report is damaged')
+            distribution = recorded.get('controller_distribution')
+            require(flow.valid_id(distribution, 64),
+                    'Landing report has missing or invalid controller distribution provenance')
+            require(distribution == binding['controller_distribution'], 'Landing report controller distribution mismatch')
+            require(recorded == binding, 'Landing report belongs to a different intent')
             require(isinstance(record['state'], dict) and {'status', 'copies', 'dirs', 'checks_passed', 'retire',
                     'source_files', 'source_git_dir', 'merge_observed'} <= record['state'].keys(),
                     'Landing report is missing the durable intent')
@@ -700,7 +706,10 @@ class Landing:
             require(read_descriptor(self.source, name)[1] == self.plan['ue'], 'UE descriptor differs from approved plan')
         else:
             require(not descriptors, 'Candidate requires explicit UE descriptor identity in the plan')
-        require(candidate.stamp(self.source, self.plan, providers=snapshot_, config=cfg) == self.data['approved_pin'],
+        # Validate the pin with the same distribution bound into the journal.
+        toolkit = candidate.distribution(expected=self.journal.binding['controller_distribution'])
+        pin = flow.pin(dict(plan=self.plan, toolkit=toolkit, settings=cfg, providers=snapshot_))
+        require(pin == self.data['approved_pin'],
                 'Verification pin does not match candidate, policy or controller distribution')
         status, message = flow.assess(self.plan, self.data['evidence'], expected=self.data['approved_pin'])
         require(status == 'PASS', f'Verification {status}: {message}')
@@ -1046,6 +1055,10 @@ class Landing:
                 'Request, reservation, report and wait stores must be distinct')
         expected = dict(approved_request=self.approval, **self.data['authority'])
         with reservation(lock, expected, self.apply) as self.reserved:
+            observed = candidate.distribution()
+            require(flow.valid_id(observed, 64), 'Cannot establish controller distribution provenance')
+            binding['controller_distribution'] = observed
+            # Reject incompatible journals before recovery or any BLOCKED journal update.
             self.journal = Journal(self.report, binding)
             try:
                 return self.operation()

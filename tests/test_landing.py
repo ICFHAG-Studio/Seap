@@ -204,6 +204,7 @@ class LandingTest(unittest.TestCase):
             self.land()
         self.assertTrue(self.report.is_file())
         self.assertTrue(self.transcript.is_file())
+        self.refuse_other_controller(self.report.read_bytes())
         with patch.object(landing, 'git', interrupt):
             self.land()
         self.assertEqual([args for args in calls if args[0] == 'merge'], [
@@ -367,9 +368,47 @@ class LandingTest(unittest.TestCase):
             with self.assertRaises(Interrupted):
                 self.land()
             self.assertFalse(self.source.exists())
+            self.assertFalse(self.private.exists())
+            retiring = self.report.read_bytes()
+            self.assertEqual(json.loads(retiring.splitlines()[-1])['state']['status'], 'RETIRING')
+            self.refuse_other_controller(retiring)
+            self.land(apply=False, expect='PREVIEW')
+            self.assertEqual(self.report.read_bytes(), retiring)
             self.assertTrue(self.land()['source_removed'])
+            done = self.report.read_bytes()
+            self.assertTrue(done.startswith(retiring))
+            added, = done[len(retiring):].splitlines()
+            self.assertEqual(json.loads(added)['state']['status'], 'LANDED')
+            self.refuse_other_controller(done)
+            self.land()
+            self.assertEqual(self.report.read_bytes(), done)
         self.assertEqual(len(removes), 1)
         self.expect_cleanup()
+
+    def refuse_other_controller(self, journal):
+        actual = landing.candidate.distribution()
+        other = ('1' if actual[0] != '1' else '2') + actual[1:]
+        for apply in (False, True):
+            with self.subTest(apply=apply), patch.object(landing.candidate, 'distribution', return_value=other):
+                result = self.land(apply=apply, expect='BLOCKED')
+                self.assertIn('controller distribution', result['reason'])
+                self.assertEqual(self.report.read_bytes(), journal)
+
+    def test_completed_legacy_journal_without_distribution_refuses(self):
+        self.land()
+        # Recreate the old binding format without damaging the record checksums.
+        records = [json.loads(line) for line in self.report.read_bytes().splitlines()]
+        for record in records:
+            record['binding'].pop('controller_distribution', None)
+            del record['checksum']
+            record['checksum'] = landing.flow.pin(record)
+        legacy = b''.join(json.dumps(record).encode('ascii') + b'\n' for record in records)
+        self.report.write_bytes(legacy)
+        for apply in (False, True):
+            with self.subTest(apply=apply):
+                result = self.land(apply=apply, expect='BLOCKED')
+                self.assertIn('missing or invalid controller distribution provenance', result['reason'])
+                self.assertEqual(self.report.read_bytes(), legacy)
 
     def test_changed_archived_transcript_and_concurrent_controller_refuse(self):
         original = landing.git
