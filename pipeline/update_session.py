@@ -112,12 +112,13 @@ def _unique(pairs):
     return result
 
 
-def _decode(data, keys):
+def _decode(data, keys, *, extension=()):
     try:
         value = json.loads(data, object_pairs_hook=_unique)
     except (ValueError, UnicodeError, RecursionError) as exc:
         raise UpdateError('Invalid update state') from exc
-    if (not isinstance(value, dict) or set(value) != set(keys.split()) | {'checksum'}
+    required = set(keys.split()) | {'checksum'}
+    if (not isinstance(value, dict) or set(value) not in (required, required | set(extension))
             or type(value['v']) is not int or value['v'] != 1):
         raise UpdateError('Unsupported update state schema')
     checksum = value.pop('checksum')
@@ -126,13 +127,13 @@ def _decode(data, keys):
     return value
 
 
-def _plain(path, *, directory):
+def _plain(path, *, directory, links=(1,)):
     try:
         info = path.lstat()
     except FileNotFoundError:
         return None
     right_type = stat.S_ISDIR if directory else stat.S_ISREG
-    if (not right_type(info.st_mode) or (not directory and info.st_nlink != 1)
+    if (not right_type(info.st_mode) or (not directory and info.st_nlink not in links)
             or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
             or (directory and os.path.ismount(path))):
         raise UpdateError(f'Unsafe filesystem entry: {path}')
@@ -167,12 +168,17 @@ class UpdateSession:
     absence. `delete_owned` maps paths to exact SHA-256 of removable bytes;
     nothing in the base ledger grants removal or changes adapter ownership.
     `initial` authorizes creation at explicitly selected absent paths only
-    when no receipt exists. `refresh` enables an explicit receipt-only update
+    when no receipt exists. `create` authorizes no-clobber creation at paths
+    whose prior absence in the delivery is proved by the adapter's `legacy`
+    receipt. Their destination directories must already exist. Recovery binds
+    that transaction to the adapter revision and optional `recovery_context`.
+    `refresh` enables an explicit receipt-only update
     (including migration) even when no tracked text changes.
     """
 
     def __init__(self, root, selection, revision, incoming, *, allowlist, receipt,
-                 legacy=None, delete_owned=None, initial=(), refresh=False, state_dir=STATE):
+                 legacy=None, delete_owned=None, initial=(), create=(), refresh=False,
+                 state_dir=STATE, recovery_context=None):
         root = Path(root)
         if not root.is_absolute() or '..' in root.parts or root == root.parent:
             raise UpdateError('Use an absolute, non-root target directory')
@@ -194,6 +200,11 @@ class UpdateSession:
         self.initial = frozenset(initial)
         if not self.initial <= self.incoming.keys() or any(self.incoming[n] is None for n in self.initial):
             raise UpdateError('Invalid initial creation paths')
+        self.create = frozenset(create)
+        self.recovery_context = recovery_context
+        if (self.create and (legacy is None or self.initial or not self.create <= self.incoming.keys()
+                             or any(self.incoming[n] is None for n in self.create))):
+            raise UpdateError('Creation requires a previous receipt and incoming text')
         self.refresh = refresh
         self.owned = dict(delete_owned or {})
         if not self.owned.keys() <= self.allowed or any(
@@ -227,18 +238,18 @@ class UpdateSession:
                 raise UpdateError('Sources must be UTF-8 text without NUL')
         return files
 
-    def _locate(self, name, *, directory=False):
+    def _locate(self, name, *, directory=False, links=(1,), reject_alias=False):
         if self._target() != self.target:
             raise UpdateError('Target drift')
         parts = _parts(self._physical(name))
         path = self.root
         parents = []
         for i, part in enumerate(parts):
-            if os.name != 'nt' and any(p.name != part and p.name.casefold() == part.casefold()
-                                       for p in path.iterdir()):
+            if (reject_alias or os.name != 'nt') and any(
+                    p.name != part and p.name.casefold() == part.casefold() for p in path.iterdir()):
                 raise UpdateError(f'Aliased path: {name}')
             path /= part
-            info = _plain(path, directory=directory or i < len(parts) - 1)
+            info = _plain(path, directory=directory or i < len(parts) - 1, links=links)
             if info is None:
                 return path.joinpath(*parts[i + 1:]), None, parents
             if path.resolve(strict=True).name != part or info.st_dev != self.target[1][0]:
@@ -253,20 +264,20 @@ class UpdateSession:
             return self.state_dir + name[len(STATE):]
         return name
 
-    def _read(self, name):
-        path, info, parents = self._locate(name)
+    def _read(self, name, *, links=(1,)):
+        path, info, parents = self._locate(name, links=links)
         if info is None:
             return None, [parents, None, None, None]
         flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0)
         with os.fdopen(os.open(path, flags), 'rb') as stream:
             opened = os.fstat(stream.fileno())
-            if _id(opened) != _id(info) or opened.st_nlink != 1:
+            if _id(opened) != _id(info) or opened.st_nlink != info.st_nlink:
                 raise UpdateError(f'File drift: {name}')
             data = stream.read()
-        _, after, current_parents = self._locate(name)
+        _, after, current_parents = self._locate(name, links=links)
         if (parents != current_parents or _id(after) != _id(info)
-                or (after.st_mtime_ns, after.st_size, after.st_mode)
-                != (info.st_mtime_ns, info.st_size, info.st_mode)):
+                or (after.st_mtime_ns, after.st_size, after.st_mode, after.st_nlink)
+                != (info.st_mtime_ns, info.st_size, info.st_mode, info.st_nlink)):
             raise UpdateError(f'File drift: {name}')
         return data, [parents, _id(info), _hash(data), stat.S_IMODE(info.st_mode)]
 
@@ -330,7 +341,17 @@ class UpdateSession:
 
     def inputs(self):
         """Read only the adapter allowlist and receipt through the path checks."""
-        return {name: self._data(name) for name in sorted(self.allowed | {self.receipt})}
+        return {name: self._input(name)[0] for name in sorted(self.allowed | {self.receipt})}
+
+    def _input(self, name):
+        if name not in self.create:
+            return self._read(name)
+        _, info, parents = self._locate(name, reject_alias=True)
+        if info is not None:
+            raise UpdateError(f'Creation collision: {name}')
+        if len(parents) != len(_parts(name)) - 1:
+            raise UpdateError(f'Missing destination directory for {name}')
+        return None, [parents, None, None, None]
 
     def interrupted(self):
         return self._locate(JOURNAL)[1] is not None
@@ -351,22 +372,30 @@ class UpdateSession:
             self._locate(BASES)[0].unlink()
 
     def verify_bases(self, *, required=False):
-        """Validate the current ledger against the installation receipt."""
+        """Validate upstream bases against the current receipt."""
+        self.base_snapshot(required=required)
+
+    def base_snapshot(self, *, required=False):
+        """Capture the raw ledger and decoded bases for a conditional preview."""
         raw = self._data(BASES)
         if raw is None and required:
             raise UpdateError('Missing upstream base ledger; restore it with the matching receipt')
-        self._ledger(raw, self._data(self.receipt))
+        return raw, self._ledger(raw, self._data(self.receipt))
 
     def _snapshot(self):
         if self._data(JOURNAL) is not None:
             raise UpdateError('Interrupted update: recover first')
-        reads = {name: self._read(name) for name in sorted(self.allowed | {self.receipt, BASES})}
+        reads = {name: self._input(name) for name in sorted(self.allowed | {self.receipt, BASES})}
         receipt = reads[self.receipt][0]
         bases = self._ledger(reads[BASES][0], receipt)
         if self.initial:
             if receipt is not None or any(reads[name][0] is not None for name in self.initial):
                 raise UpdateError('Initial creation drift or existing receipt')
             bases.update(dict.fromkeys(self.initial))
+        if self.create and (receipt != self.legacy[0] or self.create & bases.keys()
+                            or self.create & self.legacy[1].keys()):
+            raise UpdateError('Creation does not match the previous receipt and base ledger')
+        bases.update(dict.fromkeys(self.create))
         if self.legacy is not None and self.legacy[0] == receipt:
             for name, data in self.legacy[1].items():
                 bases.setdefault(name, data)
@@ -382,23 +411,28 @@ class UpdateSession:
             entries[name] = entry
         # Bind logical bytes/presence and parents. Rollback can restore exact
         # bytes into a new inode; only individual writes bind the file inode.
-        seal = _hash(_json([self.target, self.selection, self.revision, self.receipt,
+        inputs = [self.target, self.selection, self.revision, self.receipt,
                            self.refresh, sorted(self.initial),
                            {name: (None if data is None and (name == BASES or self.initial or self.refresh and receipt is None)
                                    else [snap[0], *snap[2:]])
                             for name, (data, snap) in reads.items()},
                            {name: _hash(data) for name, data in bases.items()},
-                           {name: _hash(data) for name, data in self.incoming.items()}, self.owned]))
+                           {name: _hash(data) for name, data in self.incoming.items()}, self.owned]
+        if self.create:
+            inputs += [sorted(self.create), self.recovery_context]
+        seal = _hash(_json(inputs))
         return Plan(seal, MappingProxyType(entries)), reads, bases
 
-    def preview(self, *, expected_inputs=None):
-        """Inspect changes without creating locks, state, files or Git scratch."""
+    def preview(self, *, expected_inputs=None, expected_ledger=()):
+        """Inspect without writing; `(raw_or_none,)` pins the ledger's exact state."""
         self._read_pending()
         self._locate(LOCK)
         plan, reads, _ = self._snapshot()
         if expected_inputs is not None and expected_inputs != {
                 name: data for name, (data, _) in reads.items() if name != BASES}:
             raise UpdateError('Preview inputs changed; inspect again')
+        if expected_ledger and expected_ledger != (reads[BASES][0],):
+            raise UpdateError('Preview base ledger changed; inspect again')
         return plan
 
     def _inspect(self, seal):
@@ -551,13 +585,15 @@ class UpdateSession:
                 raise UpdateError('Interrupted update: recover first')
             self._close(token)
 
-    def apply(self, plan, prepare_receipt):
+    def apply(self, plan, prepare_receipt, *, before_commit=None):
         """Recheck a preview, then apply or return editable conflict paths.
 
         `prepare_receipt(candidate)` is a read-only adapter callback. It
         validates the complete allowlisted final view (None means absent) and
         returns the exact next receipt bytes, or raises to veto the update.
         The callback must not perform delivery, cleanup or host actions.
+        `before_commit`, if supplied, is a read-only external-input check
+        under the write lock immediately before receipt publication.
         """
         if self._read_pending() is not None:
             raise UpdateError('Continue or abort the pending session')
@@ -576,9 +612,10 @@ class UpdateSession:
             if conflicts:
                 self._inspect(plan.seal)
                 return self._conflict(plan.seal, conflicts)
-            return self._finish(plan.seal, reads, files, accepted, prepare_receipt)
+            return self._finish(plan.seal, reads, files, accepted, prepare_receipt,
+                                before_commit=before_commit)
 
-    def continue_update(self, token, prepare_receipt):
+    def continue_update(self, token, prepare_receipt, *, before_commit=None):
         """Validate edited conflict results and apply the original plan."""
         if self._read_pending() is None:
             raise UpdateError('No pending session')
@@ -600,9 +637,11 @@ class UpdateSession:
                 if self._own(token)[0] != pending or any(self._read(paths[n]) != edit for n, edit in edits.items()):
                     raise UpdateError('Resolution drift')
 
-            return self._finish(seal, reads, files, accepted, prepare_receipt, recheck, token)
+            return self._finish(seal, reads, files, accepted, prepare_receipt, recheck, token,
+                                before_commit=before_commit)
 
-    def _finish(self, seal, reads, files, accepted, prepare_receipt, recheck=lambda: None, token=None):
+    def _finish(self, seal, reads, files, accepted, prepare_receipt, recheck=lambda: None, token=None,
+                *, before_commit=None):
         changed = {n: b for n, b in files.items() if b != reads[n][0]}
         old_receipt = reads[self.receipt][0]
         old_ledger = reads[BASES][0]
@@ -636,10 +675,10 @@ class UpdateSession:
                     if current[0] is not None:
                         raise UpdateError(f'Initial creation drift: {name}')
                     reads[name] = current
-        self._commit(reads, changed, token)
+        self._commit(reads, changed, token, before_commit)
         return Result('applied')
 
-    def _commit(self, reads, changed, pending_id):
+    def _commit(self, reads, changed, pending_id, before_commit):
         token = uuid.uuid4().hex
         folder = self.root / self.state_dir / token
         # Only existing live directories are supported; no unjournaled live
@@ -656,17 +695,43 @@ class UpdateSession:
             old = self._save_stage(folder, f'{i}.old', before, snap[3]) if new else None
             rows.append([name, snap, new, old])
         self._sync(folder)
-        self._publish(JOURNAL, self._make_record(id=token, receipt=self.receipt, rows=rows, pending=pending_id))
+        extension = {}
+        if self.create:
+            extension = dict(creation=sorted(self.create), revision=[self.revision, self.recovery_context],
+                             observed={n: snap for n, (_, snap) in reads.items() if n not in changed})
+        self._publish(JOURNAL, self._make_record(id=token, receipt=self.receipt, rows=rows,
+                                                pending=pending_id, **extension))
+        if self.create:
+            # First migration from a legacy receipt may have just created the
+            # state directory. Persist its ancestors before touching delivery.
+            for parent in (self.root / self.state_dir).parents:
+                self._sync(parent)
+                if parent == self.root:
+                    break
         try:
-            for i, (name, snap, _, _) in enumerate(rows):
-                if self._read(name)[1] != snap:
+            installed = {}
+            for i, (name, snap, new, _) in enumerate(rows):
+                if name == self.receipt:
+                    if before_commit is not None:
+                        before_commit()
+                    if self.create:
+                        self._observe(extension['observed'] | installed)
+                if self._input(name)[1] != snap:
                     raise UpdateError(f'Write drift: {name}')
                 self._install(folder, i, name, changed[name])
-            self._recover()
-        except Exception:
-            if self._recover().status == 'applied':
+                if self.create:
+                    installed[name] = [snap[0], *(new or [None, None, None])]
+        except Exception as exc:
+            try:
+                result = self._recover()
+            except (OSError, UpdateError) as recovery:
+                if not self.create:
+                    raise
+                raise UpdateError(f'{exc}; recovery refused: {recovery}') from recovery
+            if result.status == 'applied':
                 return
             raise
+        self._recover()
 
     def _save_stage(self, folder, name, data, mode):
         if data is None:
@@ -682,6 +747,17 @@ class UpdateSession:
         path = self._locate(name)[0]
         if data is None:
             path.replace(folder / f'{i}.removed')
+        elif name in self.create:
+            staged = folder / f'{i}.new'
+            try:
+                if os.name == 'nt':
+                    staged.rename(path)  # Windows rename fails if the destination exists.
+                else:
+                    os.link(staged, path, follow_symlinks=False)
+                    self._sync(path.parent)
+                    staged.unlink()
+            except FileExistsError as exc:
+                raise UpdateError(f'Creation collision: {name}; recovery evidence retained') from exc
         else:
             (folder / f'{i}.new').replace(path)
         self._sync(path.parent)
@@ -706,17 +782,31 @@ class UpdateSession:
         with self._lock():
             return self._recover()
 
+    def _observe(self, observed):
+        for name, before in observed.items():
+            if self._read(name)[1] != before:
+                raise UpdateError(f'Recovery drift: {name}; backups retained')
+
     def _recover(self):
         raw = self._data(JOURNAL)
         if raw is None:
             return Result('noop')
-        state = self._bound(_decode(raw, 'v target selection id receipt rows pending'))
+        state = self._bound(_decode(raw, 'v target selection id receipt rows pending',
+                                    extension=('creation', 'revision', 'observed')))
         token, rows, pending_id = state['id'], state['rows'], state['pending']
         if (not isinstance(token, str) or not _TOKEN.fullmatch(token) or state['receipt'] != self.receipt
                 or (pending_id is not None and (not isinstance(pending_id, str)
                                                 or not _TOKEN.fullmatch(pending_id) or pending_id == token))
                 or not isinstance(rows, list) or not rows):
             raise UpdateError('Invalid transaction journal')
+        creation = state.get('creation', [])
+        if 'creation' in state:
+            if state['revision'] != [self.revision, self.recovery_context]:
+                raise UpdateError('Recovery revision or settings differ; use the matching inputs')
+            if (not isinstance(creation, list) or not creation
+                    or any(not isinstance(n, str) or n not in self.allowed for n in creation)
+                    or creation != sorted(set(creation)) or not isinstance(state['observed'], dict)):
+                raise UpdateError('Invalid creation journal')
         folder, info, _ = self._locate(f'{STATE}/{token}', directory=True)
         if info is None:
             raise UpdateError('Missing transaction backups')
@@ -725,9 +815,9 @@ class UpdateSession:
         expected = set()
         committed = False
 
-        def stage(name, reference):
+        def stage(name, reference, *, links=(1,)):
             expected.add(name)
-            observed = self._read(f'{STATE}/{token}/{name}')[1][1:]
+            observed = self._read(f'{STATE}/{token}/{name}', links=links)[1][1:]
             if observed[0] is None:
                 return False
             if observed != reference:
@@ -748,28 +838,49 @@ class UpdateSession:
                     or (old is not None and not _version(old, present=True))
                     or (old is not None) != (before[1] is not None and new is not None)
                     or (old is not None and old[1:] != before[2:])
+                    or (name in creation and (before[1] is not None or new is None))
                     or (new is not None and new[1] == before[2] and name != self.receipt)):
                 raise UpdateError('Invalid transaction journal row')
             seen.add(name)
-            _, live = self._read(name)
+            links = (1, 2) if name in creation else (1,)
+            linked = False
+            if name in creation:
+                _, info, _ = self._locate(name, links=links, reject_alias=True)
+                if info is not None and _id(info) != new[0]:
+                    raise UpdateError(f'Recovery creation collision: {name}; backups retained')
+                linked = info is not None and info.st_nlink == 2
+            _, live = self._read(name, links=links)
             if live[0] != before[0]:
                 raise UpdateError(f'Recovery parent drift: {name}; backups retained')
-            new_staged = stage(f'{i}.new', new) if new else False
+            new_staged = stage(f'{i}.new', new, links=links) if new else False
             backup_name = f'{i}.old' if new else f'{i}.removed'
             backup_staged = stage(backup_name, old if new else before[1:]) if old or not new else False
-            if live == before and (backup_staged == bool(old)):
+            # A crash between link and unlink can leave both names. Accept
+            # only the exact staged inode with no third link.
+            if name in creation and new_staged and (folder / f'{i}.new').lstat().st_nlink != (2 if linked else 1):
+                raise UpdateError(f'Recovery link drift: {name}; backups retained')
+            if (live == before and backup_staged == bool(old)
+                    and (name not in creation or new_staged)):
                 status = 'before'
-            elif live[1:] == (new or [None, None, None]) and not new_staged and backup_staged == (before[1] is not None):
+            elif linked and new_staged and live[1:] == new:
+                status = 'linked'
+            elif (not linked and live[1:] == (new or [None, None, None]) and not new_staged
+                  and backup_staged == (before[1] is not None)):
                 status = 'after'
             elif old is not None and live[1:] == old and not backup_staged and not new_staged:
                 status = 'restored'
             else:
                 raise UpdateError(f'Recovery drift: {name}; backups retained')
             committed |= name == self.receipt and status == 'after'
-            statuses.append((status, name, live, backup_name if backup_staged else None))
+            statuses.append((i, status, name, live, backup_name if backup_staged else None))
+        if creation:
+            observed = state['observed']
+            if not set(creation) <= seen or observed.keys() != (self.allowed | {BASES, self.receipt}) - seen:
+                raise UpdateError('Incomplete creation journal')
+            self._observe(observed)
         if {entry.name for entry in folder.iterdir()} - expected:
             raise UpdateError('Unexpected transaction files')
-        if committed and any(s[0] != 'after' for s in statuses):
+        if committed and any(status != 'after' for _, status, *_ in statuses):
             raise UpdateError('Incomplete committed update; backups retained')
         pending = self._read_pending()
         if ((pending is not None and pending['id'] != pending_id)
@@ -778,13 +889,18 @@ class UpdateSession:
         if committed and pending is not None:
             self._close(pending_id)
         if not committed:
-            for status, name, live, backup_name in reversed(statuses):
-                if status != 'after':
+            for i, status, name, live, backup_name in reversed(statuses):
+                if status not in ('after', 'linked'):
                     continue
-                path = self._locate(name)[0]
-                if self._read(name)[1] != live:
+                links = (2,) if status == 'linked' else (1,)
+                path = self._locate(name, links=links)[0]
+                if self._read(name, links=links)[1] != live:
                     raise UpdateError(f'Rollback drift: {name}; backups retained')
-                if backup_name is None:
+                if name in creation and status == 'after':
+                    # Preserve the staged identity so a second recovery can
+                    # distinguish a completed rollback from an external deletion.
+                    path.replace(folder / f'{i}.new')
+                elif backup_name is None:
                     path.unlink()
                 else:
                     (folder / backup_name).replace(path)

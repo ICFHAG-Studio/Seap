@@ -15,6 +15,8 @@ def install_team(root, args):
     record = update.record
     if record and record['linked']:
         raise ValueError('This is a linked Hermes installation; use the matching dedicated installer')
+    if args.migrate_additive is not None:
+        return migrate_team(update, args)
     if update.engine.interrupted() or (record is not None and not args.force):
         print('Hermes home:', root)
         print('Roles:', ', '.join(update.selection['roles']))
@@ -80,6 +82,56 @@ def install_team(root, args):
         print('Use doctor to inspect delivery.')
 
 
+def migrate_team(update, args):
+    from pipeline.hermes import ROOT
+
+    if update.engine.interrupted():
+        print('RECOVER: rerun with the same incoming toolkit and settings, without migration flags.')
+        return 1
+    pending = update.engine.pending()
+    if pending is not None and not args.continue_update:
+        show_conflicts(pending)
+        return 1
+    if pending is None and args.continue_update:
+        raise ValueError('No pending update session')
+    previous = checked_project(args.migrate_additive)
+    if (previous.is_relative_to(update.home) or update.home.is_relative_to(previous)
+            or previous == ROOT):
+        raise ValueError('Use a separate previous toolkit, outside the Hermes home')
+    plan = update.inspect_additive(previous)
+    if update.noop:
+        print('NO_OP: no Hermes copy migration needed. Use doctor to inspect delivery.')
+        return
+    print('Hermes home:', update.home)
+    print('Roles:', ', '.join(update.selection['roles']))
+    print('Packs:', ', '.join(update.selection['packs']))
+    print('Only:', ', '.join(update.selection['only'] or ()) or '(no filter)')
+    print('Previous distribution:', update.record['distribution'])
+    print('Incoming distribution:', update.stamp)
+    print_plan('MIGRATE_ADDITIVE', plan, args.diff, create=update.additions)
+    for name in sorted(update.additions):
+        print('sha256', update.sources[name], name)
+    for name in update.unowned:
+        print('keep unowned', name)
+    print('Migration seal:', plan.seal)
+    if not (args.apply or args.continue_update):
+        return
+    if args.expect_migration != plan.seal:
+        raise ValueError('Missing or mismatched --expect-migration seal; preview again')
+    update.check()
+    if args.continue_update:
+        update.engine.continue_update(pending.session, update.prepare_additive_receipt,
+                                      before_commit=update.check_additive_inputs)
+    else:
+        result = update.engine.apply(plan, update.prepare_additive_receipt,
+                                     before_commit=update.check_additive_inputs)
+        if result.status == 'conflict':
+            show_conflicts(result)
+            print('Continue with the same migration flags and seal; abort without migration flags.')
+            return 1
+    print('Hermes additive migration applied. Use doctor to inspect delivery.')
+
+
 def confirm(question):
     if input(question + ' [y/N] ').strip().lower() in ('y', 'yes'):
         return True
@@ -101,7 +153,7 @@ def recover_update(update, args):
     if args.continue_update or args.abort:
         raise ValueError('Run install.py PATH --apply to recover before continuing or aborting')
     if args.apply or confirm('Recover the interrupted installation?'):
-        update.check()
+        update.check_recovery()
         print('Recovery:', update.engine.recover().status)
         print('Rerun install.py PATH to inspect the target.')
 
@@ -120,10 +172,10 @@ def handle_pending(update, args, pending):
         return 1
 
 
-def print_plan(action, plan, show_diff):
+def print_plan(action, plan, show_diff, *, create=()):
     print(action)
     for name, entry in sorted(plan.entries.items()):
-        print('create' if action == 'INSTALL' else entry.status, name)
+        print('create' if action == 'INSTALL' or name in create else entry.status, name)
         if show_diff and entry.diff:
             print(entry.diff, end='')
 
@@ -241,9 +293,16 @@ def main():
     cli.add_argument('--roles', nargs='+', choices=ROLES)
     cli.add_argument('--packs', nargs='+', choices=PACKS)
     cli.add_argument('--force', action='store_true', help='Back up and replace selected Hermes prompts and skill files')
+    cli.add_argument('--migrate-additive', type=Path, metavar='PREVIOUS_TOOLKIT',
+                     help='Preview the bounded Hermes reference migration against the original toolkit')
+    cli.add_argument('--expect-migration', metavar='SEAL', help='Require this exact reviewed migration plan')
     args = cli.parse_args()
     if sum((args.apply, args.preview or args.diff, args.continue_update, args.abort)) > 1:
         cli.error('Choose --apply, --preview/--diff, --continue or --abort')
+    if args.expect_migration is not None and (args.migrate_additive is None or not (args.apply or args.continue_update)):
+        cli.error('--expect-migration requires --migrate-additive and --apply or --continue')
+    if args.migrate_additive is not None and (args.force or args.abort):
+        cli.error('--migrate-additive cannot be combined with --force or --abort')
     try:
         root = checked_project(args.project)
         profiles = plain(root / 'profiles')
@@ -257,7 +316,7 @@ def main():
             return install_team(root, args)
         if args.config_dir is not None:
             raise ValueError('--config-dir is only supported for a Hermes data root')
-        if args.force or args.roles or args.packs or root.parent.name.lower() == 'profiles':
+        if args.force or args.roles or args.packs or args.migrate_additive or root.parent.name.lower() == 'profiles':
             raise ValueError('Select a Hermes data root, not a project or individual profile')
         return install_project(root, args)
     except EOFError:

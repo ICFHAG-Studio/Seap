@@ -231,6 +231,121 @@ class UpdateSessionTest(unittest.TestCase):
             engine.recover()
         self.assertEqual(self.tree(), before)
 
+    def additive(self, *, revision='v2'):
+        return UpdateSession(self.root, 'test', revision, {'added.md': b'# New\n'},
+                             allowlist=('a.txt', 'added.md'), receipt='receipt.json',
+                             create=('added.md',), legacy=(b'v1', {}), refresh=True)
+
+    def test_receipt_bound_creation_never_adopts_existing_bytes(self):
+        engine = self.additive()
+        plan = engine.preview()
+        self.assertEqual(plan.entries['added.md'].status, Status.FAST_FORWARD)
+        self.put('added.md', b'# New\n')
+        before = self.tree()
+        with self.assertRaisesRegex(UpdateError, 'collision'):
+            engine.apply(plan, Mock())
+        self.assertEqual(self.tree(), before)
+        (self.root / 'added.md').unlink()
+        self.put('receipt.json', b'not v1')
+        before = self.tree()
+        with self.assertRaisesRegex(UpdateError, 'receipt'):
+            engine.apply(plan, Mock())
+        self.assertEqual(self.tree(), before)
+
+    def test_receipt_bound_creation_refuses_a_collision_at_publication(self):
+        engine = self.additive()
+        plan = engine.preview()
+        install = engine._install
+        collision = self.root / 'added.md'
+        created = []
+
+        def race(folder, i, name, data):
+            if name == 'added.md':
+                with collision.open('xb') as stream:
+                    stream.write(data)  # Byte-identical, but not the staged file.
+                created.append(collision.stat().st_ino)
+            install(folder, i, name, data)
+
+        with patch.object(engine, '_install', side_effect=race), self.assertRaisesRegex(UpdateError, 'collision'):
+            engine.apply(plan, lambda _: b'v2')
+        self.assertEqual([collision.stat().st_ino], created)
+        self.assertEqual((self.root / 'receipt.json').read_bytes(), b'v1')
+        before = self.tree()
+        with self.assertRaisesRegex(UpdateError, 'collision'):
+            engine.recover()
+        self.assertEqual(self.tree(), before)
+        collision.unlink()  # Only the fixture's owner removes the collision.
+        self.assertEqual(engine.recover().status, 'rolled_back')
+        self.assertFalse(collision.exists())
+
+    def test_receipt_bound_creation_refuses_missing_parent_or_alias(self):
+        engine = UpdateSession(self.root, 'test', 'v2', {'refs/added.md': b'new'},
+                               allowlist=('refs/added.md',), receipt='receipt.json',
+                               create=('refs/added.md',), legacy=(b'v1', {}))
+        before = self.tree()
+        with self.assertRaisesRegex(UpdateError, 'Missing destination directory'):
+            engine.preview()
+        self.assertEqual(self.tree(), before)
+        (self.root / 'refs').mkdir()
+        self.put('refs/ADDED.md', b'new')
+        before = self.tree()
+        with self.assertRaisesRegex(UpdateError, 'Aliased path'):
+            engine.preview()
+        self.assertEqual(self.tree(), before)
+
+    def test_receipt_bound_creation_recovers_the_link_unlink_window(self):
+        engine = self.additive()
+
+        def link_then_interrupt(folder, i, name, data):
+            os.link(folder / f'{i}.new', self.root / name)
+            raise KeyboardInterrupt
+
+        with patch.object(engine, '_install', side_effect=link_then_interrupt), self.assertRaises(KeyboardInterrupt):
+            engine.apply(engine.preview(), lambda _: b'v2')
+        self.assertEqual((self.root / 'added.md').stat().st_nlink, 2)
+        restarted = self.session({'added.md': b'# New\n', 'a.txt': b'local'}, revision='v2')
+        self.assertEqual(restarted.recover().status, 'rolled_back')
+        self.assertFalse((self.root / 'added.md').exists())
+        self.assertEqual((self.root / 'receipt.json').read_bytes(), b'v1')
+
+    def test_receipt_bound_creation_checks_recovery_provenance_and_untouched_inputs(self):
+        for stop_at in (BASES, 'receipt.json'):
+            with self.subTest(stop_at=stop_at):
+                engine = self.additive()
+                install = engine._install
+                initial = (self.root / 'a.txt').read_bytes()
+
+                def interrupt(folder, i, name, data):
+                    install(folder, i, name, data)
+                    if name == stop_at:
+                        raise KeyboardInterrupt
+
+                with patch.object(engine, '_install', side_effect=interrupt), self.assertRaises(KeyboardInterrupt):
+                    engine.apply(engine.preview(), lambda _: b'v2')
+                self.assertEqual((self.root / 'added.md').read_bytes(), b'# New\n')
+                before = self.tree()
+                with self.assertRaisesRegex(UpdateError, 'revision'):
+                    self.additive(revision='different').recover()
+                self.assertEqual(self.tree(), before)
+                if stop_at == BASES:
+                    self.put('added.md', b'External edit to created file')
+                    changed = self.tree()
+                    with self.assertRaisesRegex(UpdateError, 'drift'):
+                        engine.recover()
+                    self.assertEqual(self.tree(), changed)
+                    self.put('added.md', b'# New\n')
+                self.put('a.txt', b'External edit')
+                before = self.tree()
+                with self.assertRaisesRegex(UpdateError, 'drift'):
+                    engine.recover()
+                self.assertEqual(self.tree(), before)
+                self.put('a.txt', initial)
+                committed = stop_at == 'receipt.json'
+                self.assertEqual(engine.recover().status, 'applied' if committed else 'rolled_back')
+                self.assertEqual(engine.recover().status, 'noop')
+                self.assertEqual((self.root / 'added.md').exists(), committed)
+                self.assertEqual((self.root / 'receipt.json').read_bytes(), b'v2' if committed else b'v1')
+
     def test_exact_removal_evidence_is_separate_from_base(self):
         original = (self.root / 'a.txt').read_bytes()
         self.put('b.txt', b'old b')

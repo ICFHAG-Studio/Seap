@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import __version__
 
-from .config import DEFAULTS, ROOT, digest, distribution, plain, settings
+from .config import DEFAULTS, ROOT, SETTINGS_FILES, digest, distribution, plain, settings, validate_settings
 from .update import Status
 from .update_session import UpdateSession
 
@@ -21,6 +21,14 @@ _HASH = re.compile('[0-9a-f]{64}')
 # Exact LF blob from 24d7e49d1ba96185c6af8fda1bf4ddc2b9e77a492d2a87e935111b4ea9d5498b:
 # skills/seap-workspace/SKILL.md. This snapshot is merge data, not a delivered skill.
 _WORKSPACE_BASE_SHA = 'bf734a0d36d8701e623c0b6931d61cdb33aff022d3b8e817183861bba2bd7976'
+# The approved transition adds only these references, projected through the
+# existing role/pack/only selection. It is not a general path-set migrator.
+_ADDITIVE_REFS = frozenset((
+    'skills/seap-kanban/references/lifecycle.md',
+    'skills/seap-kanban/references/rework.md',
+    'skills/seap-kanban/references/sizing.md',
+    'skills/seap-ue-test/references/ui-acceptance.md',
+))
 
 
 def _text_path(name):
@@ -101,6 +109,23 @@ def _saved(home, restore):
     return copies
 
 
+def _old_distribution(root):
+    # Same normalized distribution format as config.distribution. Read the
+    # previous toolkit as data; never import or execute its installer.
+    entries = [('install.py', _file(root, 'install.py'))]
+    for folder in ('pipeline', 'installers', 'integrations', 'skills', 'docs/examples'):
+        for path in sorted(_directory(root / folder).rglob('*'), key=lambda p: p.as_posix()):
+            plain(path)
+            if path.is_file() and path.suffix in {'.py', '.toml', '.md', '.json', '.ignore', '.in', '.example'}:
+                name = path.relative_to(root).as_posix()
+                entries.append((name, _file(root, name)))
+    lines = []
+    for name, path in entries:
+        content = path.read_bytes().replace(b'\r\n', b'\n')
+        lines.append(f'{name}:{digest(content)}')
+    return digest('\n'.join(lines).encode())
+
+
 class CopyUpdate:
     """Copy-mode adapter: upstream, accepted local text and removal rights differ."""
 
@@ -110,25 +135,31 @@ class CopyUpdate:
         self.raw, self.record = _read_receipt(home)
         self.selection = _selection(self.record, roles, packs, only=only)
         self.stamp = distribution()
-        self.files = self._render()
+        self.config, self.files, self.recovery_context = self._render()
         self.sources = {n: digest(b) for n, b in self.files.items()}
         self.text = {n: b for n, b in self.files.items() if _text_path(n)}
-        self.engine = _copy_engine(home, self.selection, self.stamp, self.text)
+        self.engine = _copy_engine(home, self.selection, self.stamp, self.text,
+                                   recovery_context=self.recovery_context)
         if self.record is not None and not self.engine.interrupted():
             _receipt_fields(self.record, self.files, self.selection)
             self.engine.verify_bases(required=self.record.get('format') == 2)
 
     def _render(self):
         try:
-            config = settings(self.config_dir)
-            return render(self.home, config=config, **self.selection)
+            inputs = {name: plain(self.config_dir / name).read_bytes() for name in SETTINGS_FILES}
+            config = validate_settings(inputs.get)
+            files = render(self.home, config=config, **self.selection)
+            context = digest(json.dumps([{n: digest(b) for n, b in inputs.items()},
+                                         {n: digest(b) for n, b in files.items()}],
+                                        sort_keys=True).encode())
+            return config, files, context
         except (OSError, ValueError) as exc:
             raise ValueError(f'Use --config-dir with the original Hermes settings: {exc}') from exc
 
     def _check_route_languages(self, name, base):
         def language(data):
             if data is not None:
-                match = re.findall(rb'^Defaults: conversation in ([a-zA-Z0-9-]+); card text in ([a-zA-Z0-9-]+)\.$',
+                match = re.findall(rb'^Defaults: conversation in ([a-zA-Z0-9-]+); card text in ([a-zA-Z0-9-]+)\.\r?$',
                                    data, re.MULTILINE)
                 if len(match) == 1:
                     return match[0]
@@ -141,8 +172,125 @@ class CopyUpdate:
 
     def check(self):
         distribution(self.stamp)
-        if self._render() != self.files:
-            raise ValueError('Hermes rendering changed; preview again')
+        if self._render() != (self.config, self.files, self.recovery_context):
+            raise ValueError('Hermes settings or rendering changed; preview again')
+
+    def check_recovery(self):
+        self.check()
+        if self.record:
+            _receipt_fields(self.record, self.files, self.selection)
+            _saved(self.home, self.record['restore'])
+
+    def _old_render(self, previous):
+        try:
+            old = render(self.home, config=self.config, source_root=previous, **self.selection)
+            if ({n: digest(b) for n, b in old.items()} != self.record['sources']
+                    or _old_distribution(previous) != self.record['distribution']):
+                raise ValueError('sources or distribution do not match the receipt')
+            return old
+        except (OSError, ValueError, KeyError) as exc:
+            raise ValueError(f'Cannot prove old render with the previous toolkit and original --config-dir: {exc}') from exc
+
+    def inspect_additive(self, previous):
+        record = self.record
+        if self.home.parent.name.lower() == 'profiles' or not record or record['linked']:
+            raise ValueError('Additive migration requires an existing native Hermes copy receipt')
+        if record.get('format') == 2 and record['distribution'] == self.stamp and record['sources'] == self.sources:
+            self.noop = True
+            return None
+        old = self._old_render(previous)
+        self.additions = self.files.keys() - old.keys()
+        approved = {f'profiles/{role}/{ref}' for role in self.selection['roles'] for ref in _ADDITIVE_REFS
+                    if f'profiles/{role}/{ref.split("/references/")[0]}/SKILL.md' in self.files}
+        if (not self.additions or self.additions != approved or old.keys() - self.files.keys()
+                or any(b != self.files[n] for n, b in old.items() if not _text_path(n))):
+            raise ValueError('Expected only the approved additive Hermes references; no removals or non-Markdown changes')
+        self.routes = {f'profiles/{role}/skills/seap-context/references/routes.md' for role in self.selection['roles']}
+        for name in self.routes:
+            self._check_route_languages(name, old[name])
+        self.saved = _saved(self.home, record['restore'])
+        self._upstream_snapshots()
+        self.previous = previous
+        managed = record['hashes'].keys() | record.get('accepted', {}).keys()
+        baselines = {n: b for n, b in old.items() if n in managed and _text_path(n)}
+        incoming = {n: b for n, b in self.text.items() if n in baselines or n in self.additions}
+        self.engine = _copy_engine(self.home, self.selection, self.stamp, self.text, incoming,
+                                   legacy=(self.raw, baselines), create=self.additions, refresh=True,
+                                   recovery_context=self.recovery_context)
+        self.before = self.engine.inputs()
+        ledger, bases = self.engine.base_snapshot(required=record.get('format') == 2)
+        if any(name not in old or data != old[name] for name, data in bases.items()):
+            raise ValueError('Hermes base ledger does not match the proven old render')
+        self.plan = self.engine.preview(expected_inputs=self.before, expected_ledger=(ledger,))
+        for name in incoming:
+            if self.plan.entries[name].status == Status.UNSUPPORTED_TEXT:
+                raise ValueError(f'Unsupported local text: {name}')
+        self.unowned = sorted(self.text.keys() - incoming.keys())
+        self.noop = False
+        return self.plan
+
+    def check_additive_inputs(self):
+        self.check()
+        self._old_render(self.previous)
+        if _saved(self.home, self.record['restore']) != self.saved:
+            raise ValueError('Hermes restore copies changed; preview again')
+
+    def prepare_additive_receipt(self, files):
+        self.check_additive_inputs()
+        record = self.record
+        owned = {n: h for n, h in record['hashes'].items() if n not in self.text}
+        accepted = {}
+        self._check_additive_delivery(files)
+        for name in self.plan.entries:
+            original, final = self.before[name], files[name]
+            if name in self.additions:
+                if original is not None or final != self.text[name]:
+                    raise ValueError(f'Creation drift: {name}')
+                owned[name] = self.sources[name]
+                continue
+            if (original is not None and digest(original) == record['hashes'].get(name)
+                    and final == self.text[name]):
+                owned[name] = self.sources[name]
+            else:
+                accepted[name] = digest(final) if final is not None else None
+        return self._receipt(owned, accepted)
+
+    def _check_additive_delivery(self, files):
+        for name in self.routes:
+            self._check_route_languages(name, files[name])
+        # Limit link checks to the affected delivery; unrelated local links
+        # are not part of the migration contract.
+        procedures = {n.split('/references/')[0] + '/SKILL.md' for n in self.additions}
+        for name in procedures:
+            if files[name] is None:
+                raise ValueError(f'Missing Hermes procedure for additive references: {name}')
+        for name in procedures | self.additions:
+            for ref in re.findall(rb'\]\((?:\./)?((?:references/)?[A-Za-z0-9_-]+\.md)(?:#[^)]*)?\)', files[name]):
+                dest = name.rsplit('/', 1)[0] + '/' + ref.decode('ascii')
+                if dest in self.text and files[dest] is None:
+                    raise ValueError(f'Broken Hermes reference in {name}: {dest}')
+
+    def _receipt(self, owned, accepted):
+        payload = dict(self.record, format=2, distribution=self.stamp, sources=self.sources,
+                       hashes=owned, accepted=accepted)
+        payload.pop('upstream', None)
+        return (json.dumps(payload, sort_keys=True, indent=2) + '\n').encode('utf-8')
+
+    def _upstream_snapshots(self):
+        record = self.record
+        seed = record.get('upstream', {})
+        if not isinstance(seed, dict) or not seed.keys() <= self.text.keys():
+            raise ValueError('Invalid Hermes upstream snapshots')
+        baselines = {}
+        for name, text in seed.items():
+            if not isinstance(text, str):
+                raise ValueError('Invalid Hermes upstream snapshot')
+            data = text.encode('utf-8')
+            if (digest(data) != record['sources'].get(name)
+                    or record['hashes'].get(name) != record['sources'].get(name)):
+                raise ValueError('Hermes upstream snapshot does not match receipt')
+            baselines[name] = data
+        return baselines
 
     def inspect(self):
         record = self.record
@@ -150,18 +298,10 @@ class CopyUpdate:
         if self.before[MARK] != self.raw or not record or record['linked']:
             raise ValueError('Hermes receipt or copy selection changed')
         if record['sources'].keys() != self.files.keys():
-            raise ValueError('Hermes delivery paths changed; inspect with the previous checkout before migrating')
+            raise ValueError('Hermes delivery paths changed; see the separate --migrate-additive procedure')
         self.saved = _saved(self.home, record['restore'])
-        seed = record.get('upstream', {})
-        if not isinstance(seed, dict) or not seed.keys() <= self.text.keys():
-            raise ValueError('Invalid Hermes upstream snapshots')
-        baselines = {}
+        baselines = self._upstream_snapshots()
         routes = {f'profiles/{role}/skills/seap-context/references/routes.md' for role in self.selection['roles']}
-        for name, text in seed.items():
-            if (not isinstance(text, str) or digest(text.encode('utf-8')) != record['sources'].get(name)
-                    or record['hashes'].get(name) != record['sources'].get(name)):
-                raise ValueError('Hermes upstream snapshot does not match receipt')
-            baselines[name] = text.encode('utf-8')
         if record.get('format') != 2:
             for name, data in self.text.items():
                 if record['hashes'].get(name) == record['sources'].get(name) == digest(data):
@@ -241,25 +381,22 @@ class CopyUpdate:
                 accepted[name] = record['hashes'][name]
             elif name in prior:
                 accepted[name] = prior[name]
-        payload = dict(record, format=2, distribution=self.stamp, sources=self.sources,
-                       hashes=owned, accepted=accepted)
-        payload.pop('upstream', None)
-        return (json.dumps(payload, sort_keys=True, indent=2) + '\n').encode('utf-8')
+        return self._receipt(owned, accepted)
 
 
-def render(home, roles, packs, config, linked, only=None):
+def render(home, roles, packs, config, linked, only=None, *, source_root=ROOT):
     if not roles or set(roles) - set(ROLES) or set(packs) - set(PACKS) or 'core' not in packs:
         raise ValueError('Check role and pack names; core is required')
     if 'editor' in packs and ('unreal' not in packs or not config['features']['editor_integration']):
         raise ValueError('Editor pack requires unreal and explicit editor_integration')
-    catalog = tomllib.loads((HERMES / 'catalog.toml').read_text(encoding='utf-8'))
+    catalog = tomllib.loads(_file(source_root, 'integrations/hermes/catalog.toml').read_text(encoding='utf-8'))
     skills = {}
     for pack in packs:
         for skill in catalog['packs'][pack]:
             if not re.fullmatch('seap-[a-z0-9-]+', skill) or skill in skills:
                 raise ValueError(f'Invalid or duplicate skill: {skill}')
-            source = ROOT / 'skills' / skill / 'SKILL.md'
-            if not source.resolve().is_relative_to(ROOT) or f'name: {skill}\n' not in source.read_text(encoding='utf-8'):
+            source = _file(source_root, f'skills/{skill}/SKILL.md')
+            if f'name: {skill}\n' not in source.read_text(encoding='utf-8'):
                 raise ValueError(f'Invalid skill source: {skill}')
             skills[skill] = source
     if only is not None:
@@ -278,7 +415,7 @@ def render(home, roles, packs, config, linked, only=None):
             raise ValueError(f'{role}: add seap-kanban to --only before selecting board extensions')
         if 'seap-context' not in available:
             raise ValueError(f'Missing context for {role}')
-        soul = plain(HERMES / 'profiles' / role / 'SOUL.md').read_bytes()
+        soul = _file(source_root, f'integrations/hermes/profiles/{role}/SOUL.md').read_bytes()
         missing = set(re.findall(r'\bseap-[a-z0-9-]+', soul.decode('utf-8'))) - set(available)
         if missing:
             raise ValueError(f'{role}: include required procedures in packs and selection: {sorted(missing)}')

@@ -37,7 +37,7 @@ For a build-only specialist use `python installers/install_hermes.py --home D:\A
 
 Use `python install.py HOME --diff`, then `python install.py HOME` for an eligible native copy receipt, following the [shared update and recovery procedure](../install.md#updates). Keep affected Hermes sessions and other writers stopped through resolution and inspection; start new sessions only after review. Updates cover selected delivered Markdown (SOUL, skill procedures, references and the generated route index) with a proven base. They do not inspect or update YAML, seeding markers, `.ToMerge` files, or unrelated home state.
 
-Copy updates inherit the recorded roles, packs and `--only` selection. Changing the selection or delivered path set is not supported in place; plan a separate migration. Linked homes are rejected by the shared installer; use the matching dedicated installer for those. Legacy prefixed receipts are not migrated; inspect them with the original installer. For initial advanced delivery use `python installers/install_hermes.py --home HOME` (preview by default); `--force` still needs `--apply` there. That command is not the update path for a transactional copy.
+Copy updates inherit the recorded roles, packs and `--only` selection. Ordinary updates reject any change to the delivered path set. The [additive reference migration](#additive-reference-migration) is a separate operation, not a way to change the selection. Linked homes are rejected by the shared installer; use the matching dedicated installer for those. Legacy prefixed receipts are not migrated; inspect them with the original installer. For initial advanced delivery use `python installers/install_hermes.py --home HOME` (preview by default); `--force` still needs `--apply` there. That command is not the update path for a transactional copy.
 
 If the home was installed with custom SEAP settings, pass the original `--config-dir` to `install.py HOME` for preview, apply and `--continue`, and to the dedicated installer for `doctor` and `uninstall`. For example, use `python install.py HOME --config-dir SETTINGS --diff`. An update cannot change the recorded route languages or proceed when it cannot verify them. Restore the original settings or use the matching checkout to investigate; a local edit to a route index does not establish its original language.
 
@@ -49,6 +49,24 @@ python installers/install_hermes.py uninstall --home "D:\AgentData\Hermes"
 ```
 
 Use the checkout and settings matching the current receipt. Resolve pending updates before running either command. Check the removal plan before adding `--apply`. Removal deletes unchanged installer-owned deliveries or restores the first backed-up original where the file is still removable. For transactional copies, `preserved_text` lists paths kept outside removal ownership, including accepted local text and accepted absence. Uninstall leaves that text or absence in place and does not restore any original listed under `retained_backups`. If the text changes or disappears, or an accepted missing file reappears, `doctor` and `uninstall` reject the drift as `Missing or modified`. Existing settings, comparisons and private backups are not replaced by uninstall. Do not remove profiles used by other sessions.
+
+## Additive reference migration
+
+This operation adds the Kanban `lifecycle.md`, `rework.md` and `sizing.md` references and the UE-test `ui-acceptance.md` reference to profiles that already select their procedures: **40 additions and zero removals** for the default selection. It is not a general path-set migration. Keep the same native-copy home, roles, packs, `--only` selection and original settings and languages. The incoming toolkit renders both deliveries, using the separately verified previous toolkit as data. The previous fingerprint and every old rendered source must match the receipt. No host YAML, seeding markers or `.ToMerge` files are read for content or changed by migration.
+
+Stop affected sessions and all other writers. Back up the home, including the receipt, update state and rollback copies. From the reviewed incoming toolkit, run the following with a **disposable** home first. Include the same original `--config-dir SETTINGS` on every command if the home used custom settings.
+
+```powershell
+python -B install.py HOME --migrate-additive PREVIOUS_TOOLKIT --diff
+# Review the home, selections, both distributions, additions with digests, and existing text changes.
+python -B install.py HOME --migrate-additive PREVIOUS_TOOLKIT --expect-migration REVIEWED_SEAL --apply
+```
+
+Replace `REVIEWED_SEAL` with the printed `Migration seal`. Without `--apply`, migration only previews. A changed seal requires another review. Each new destination must be absent, even if an existing file has identical bytes. Unsafe paths, missing parent directories, changed selection, removals and non-Markdown delivery changes are refused. Do not use `--force` or edit the receipt to bypass a refusal.
+
+Existing managed Markdown uses the proven old render for three-way comparison. Unowned files are not adopted; accepted local text and absence remain outside removal ownership. If apply reports `CONFLICT`, review and edit only the numbered result files, then rerun with the same migration options and reviewed seal, replacing `--apply` with `--continue`. Use `python -B install.py HOME --abort` (without migration flags) to discard the conflict session. Neither a preview nor an unresolved conflict installs the additions.
+
+On `RECOVER`, keep writers stopped and use `python -B install.py HOME --apply` from the same incoming toolkit with the same settings, **without** migration flags. Recovery rolls back if the receipt was not committed; otherwise it verifies the committed files and finishes bookkeeping. If recovery refuses drift, preserve the journal and backups and stop. After a successful migration, the same delivery should report `NO_OP`; run the matching `doctor` and inspect the ownership and retained-text readbacks before restarting sessions. Uninstall removes unchanged newly installed references, not local variants. To undo a completed migration, restore the matching pre-migration backup; uninstall is not rollback.
 
 ## Procedure selection
 

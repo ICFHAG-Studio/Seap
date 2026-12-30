@@ -11,6 +11,10 @@ ROOT = Path(__file__).resolve().parents[1]
 SOUL = 'profiles/reviewer/SOUL.md'
 WORKSPACE = 'skills/seap-workspace/SKILL.md'
 LEGACY_WORKSPACE = 'integrations/hermes/legacy/seap-workspace.md'
+ADDITIVE_REFS = ('skills/seap-kanban/references/lifecycle.md',
+                 'skills/seap-kanban/references/rework.md',
+                 'skills/seap-kanban/references/sizing.md',
+                 'skills/seap-ue-test/references/ui-acceptance.md')
 
 
 def workspace(role):
@@ -54,6 +58,238 @@ class HermesUpdate(unittest.TestCase):
     def snapshot(self):
         return {p.relative_to(self.home).as_posix(): (p.stat().st_mtime_ns, p.read_bytes())
                 for p in self.home.rglob('*') if p.is_file()}
+
+    def additive_fixture(self, *selection, transactional=False, settings=(), only=()):
+        old = self.root / 'previous-toolkit'
+        shutil.copytree(self.toolkit, old)
+        refs = [self.toolkit / name for name in ADDITIVE_REFS]
+        for path in refs:
+            path.unlink()
+        self.source.write_bytes(b'# Base\n\nMiddle\n\nLast\n')
+        if only:
+            self.dedicated('install', *selection, *settings, '--only', *only, '--apply')
+        else:
+            self.call('--hermes', *selection, *settings, '--apply')
+        if transactional:
+            self.source.write_bytes(b'# Base\n\nMiddle\n\nSecond\n')
+            self.call(*settings, '--apply')
+        self.toolkit.rename(self.root / 'previous-tree')
+        shutil.move(old, self.toolkit)
+        self.old = self.root / 'previous-tree'
+        self.original = json.loads(self.marker.read_bytes())
+        self.migrate = ('--migrate-additive', self.old)
+
+    def additive_preview(self, *args):
+        out = self.call(*self.migrate, *args, '--preview')
+        token, = [line.split()[-1] for line in out.splitlines() if line.startswith('Migration seal: ')]
+        return out, ('--expect-migration', token)
+
+    def test_additive_default_creates_exactly_40_and_preserves_variants(self):
+        self.additive_fixture()
+        self.source.write_bytes(b'# Base\n\nMiddle\n\nNew\n')
+        self.soul.write_bytes(b'# Local\n\nMiddle\n\nLast\n')
+        config = self.soul.parent / 'config.yaml'
+        config.write_bytes(b'local host fixture\0')
+        sidecar = self.soul.with_suffix('.md.ToMerge')
+        sidecar.write_bytes(b'Keep this unrelated comparison.\n')
+        route = 'profiles/reviewer/skills/seap-context/references/routes.md'
+        (self.home / route).write_bytes((self.home / route).read_bytes() + b'\nLocal route fixture.\n')
+        variants = ('profiles/qa_engineer/skills/seap-qa/SKILL.md',
+                    'profiles/reviewer/skills/seap-review/SKILL.md', workspace('dev_ops'))
+        for name in variants:
+            target = self.home / name
+            target.write_bytes(target.read_bytes() + b'\nSynthetic local variant.\n')
+        absent = 'profiles/coder/SOUL.md'
+        (self.home / absent).unlink()
+        extra = self.soul.parent / 'skills/seap-kanban/references/local.md'
+        extra.write_bytes(b'# Local reference\n')
+        before = self.snapshot()
+        self.assertIn('delivery paths changed', self.call('--apply', code=2))
+        plan, authorization = self.additive_preview()
+        self.assertIn('MIGRATE_ADDITIVE', plan)
+        additions = {line.split(' ', 1)[1] for line in plan.splitlines() if line.startswith('create ')}
+        self.assertEqual(len(additions), 40)
+        manifest = {name: checksum for kind, checksum, name in
+                    (line.split() for line in plan.splitlines() if line.startswith('sha256 '))}
+        self.assertEqual(manifest.keys(), additions)
+        self.assertIn('NEEDS_MERGE ' + SOUL, plan)
+        self.assertIn('--expect-migration', self.call(*self.migrate, '--apply', code=2))
+        self.assertEqual(self.snapshot(), before)
+        self.call(*self.migrate, *authorization, '--apply')
+        receipt = json.loads(self.marker.read_bytes())
+        self.assertEqual(receipt['sources'].keys() - self.original['sources'].keys(), additions)
+        self.assertFalse(self.original['sources'].keys() - receipt['sources'].keys())
+        self.assertEqual(receipt['roles'], self.original['roles'])
+        for name in additions:
+            source = self.toolkit / name.split('/', 2)[2]
+            self.assertEqual((self.home / name).read_bytes(), source.read_bytes())
+            self.assertEqual(receipt['hashes'][name], sha256(source.read_bytes()).hexdigest())
+            self.assertEqual(receipt['hashes'][name], manifest[name])
+        self.assertEqual(self.soul.read_bytes(), b'# Local\n\nMiddle\n\nNew\n')
+        for path in (config, sidecar, self.home / route, extra, *(self.home / n for n in variants)):
+            key = path.relative_to(self.home).as_posix()
+            self.assertEqual(self.snapshot()[key], before[key])
+        doctor = self.dedicated('doctor')
+        self.assertEqual(set(doctor['preserved_text']), {SOUL, route, absent, *variants})
+        stable = self.snapshot()
+        self.assertIn('NO_OP', self.call())
+        self.assertIn('NO_OP', self.call(*self.migrate, *authorization, '--apply'))
+        self.assertEqual(self.snapshot(), stable)
+        next_source = self.toolkit / ADDITIVE_REFS[0]
+        next_source.write_bytes(next_source.read_bytes() + b'\nFollow-up fixture.\n')
+        self.call('--apply')
+        self.dedicated('doctor')
+        self.dedicated('uninstall', '--apply')
+        self.assertTrue(all(not (self.home / name).exists() for name in additions))
+        self.assertEqual(self.soul.read_bytes(), b'# Local\n\nMiddle\n\nNew\n')
+        self.assertTrue(extra.exists())
+        self.assertTrue(config.exists())
+        self.assertFalse((self.home / absent).exists())
+        for name in variants:
+            self.assertEqual((self.home / name).read_bytes(), before[name][1])
+
+    def test_additive_minimal_refuses_collision_drift_and_unproven_render(self):
+        self.additive_fixture('--roles', 'reviewer', '--packs', 'core', 'kanban', transactional=True)
+        plan, authorization = self.additive_preview()
+        paths = [line.split(' ', 1)[1] for line in plan.splitlines() if line.startswith('create ')]
+        self.assertEqual(len(paths), 3)
+        collision = self.home / paths[0]
+        for data in (b'Unowned fixture', (self.toolkit / paths[0].split('/', 2)[2]).read_bytes()):
+            collision.write_bytes(data)
+            before = self.snapshot()
+            self.assertIn('collision', self.call(*self.migrate, '--preview', code=2))
+            self.assertIn('collision', self.call(*self.migrate, *authorization, '--apply', code=2))
+            self.assertEqual(self.snapshot(), before)
+            collision.unlink()
+        old = self.old / 'integrations/hermes' / SOUL
+        proven = old.read_bytes()
+        old.write_bytes(b'# Wrong old source\n')
+        before = self.snapshot()
+        self.assertIn('old render', self.call(*self.migrate, '--preview', code=2))
+        self.assertEqual(self.snapshot(), before)
+        old.write_bytes(proven)
+        self.soul.write_bytes(b'# Changed after preview\n')
+        before = self.snapshot()
+        self.assertIn('seal', self.call(*self.migrate, *authorization, '--apply', code=2))
+        self.assertEqual(self.snapshot(), before)
+        _, refreshed = self.additive_preview()
+        self.assertIn('CONFLICT', self.call(*self.migrate, *refreshed, '--apply', code=1))
+        state = self.home / '.seap-hermes-update'
+        self.assertFalse(any((self.home / path).exists() for path in paths))
+        self.assertEqual(json.loads(self.marker.read_bytes()), self.original)
+        self.call('--abort')
+        self.assertFalse(list(state.rglob('*.result')))
+        self.assertIn('CONFLICT', self.call(*self.migrate, *refreshed, '--apply', code=1))
+        result, = state.rglob('*.result')
+        result.write_bytes(b'# Reviewed resolution\n')
+        self.assertIn('delivery paths changed', self.call('--continue', code=2))
+        self.call(*self.migrate, *refreshed, '--continue')
+        self.assertEqual(self.soul.read_bytes(), b'# Reviewed resolution\n')
+        self.assertEqual(self.dedicated('doctor')['roles'], ['reviewer'])
+
+    def test_additive_only_selection_rejects_unapproved_paths_and_keeps_unowned_text(self):
+        self.additive_fixture('--roles', 'reviewer', '--packs', 'core', 'kanban', only=('seap-kanban',))
+        unowned = 'profiles/reviewer/skills/seap-context/SKILL.md'
+        path = self.home / unowned
+        path.write_bytes(b'# Unowned fixture\n')
+        del self.original['hashes'][unowned]
+        self.original.get('upstream', {}).pop(unowned, None)
+        self.marker.write_text(json.dumps(self.original), encoding='utf-8')
+        folder = self.toolkit / ADDITIVE_REFS[0]
+        unexpected = folder.with_name('unapproved.md')
+        unexpected.write_bytes(b'# Not in the migration\n')
+        before = self.snapshot()
+        self.assertIn('approved additive Hermes references', self.call(*self.migrate, '--preview', code=2))
+        self.assertEqual(self.snapshot(), before)
+        unexpected.unlink()
+        removed = folder.with_name('exact-pair.md')
+        original = removed.read_bytes()
+        removed.unlink()
+        self.assertIn('Invalid Hermes receipt sources', self.call(*self.migrate, '--preview', code=2))
+        self.assertEqual(self.snapshot(), before)
+        removed.write_bytes(original)
+        self.assertIn('Different Hermes selection', self.call(*self.migrate, '--packs', 'core', '--preview', code=2))
+        self.assertEqual(self.snapshot(), before)
+        plan, authorization = self.additive_preview()
+        self.assertIn('Only: seap-kanban', plan)
+        self.assertIn('keep unowned ' + unowned, plan)
+        self.call(*self.migrate, *authorization, '--apply')
+        receipt = json.loads(self.marker.read_bytes())
+        self.assertEqual(receipt['only'], ['seap-kanban'])
+        self.assertNotIn(unowned, receipt['hashes'] | receipt['accepted'])
+        self.assertEqual(self.snapshot()[unowned], before[unowned])
+        self.dedicated('doctor')
+
+    def test_additive_recovery_uses_same_incoming_checkout_and_settings(self):
+        config = self.root / 'settings'
+        shutil.copytree(self.toolkit / 'pipeline/defaults', config)
+        settings = config / 'seap.toml'
+        original = settings.read_bytes().replace(b'tasks = "en"', b'tasks = "ru"')
+        settings.write_bytes(original)
+        options = ('--config-dir', config)
+        self.additive_fixture('--roles', 'reviewer', '--packs', 'core', 'kanban', settings=options)
+        self.source.write_bytes((self.old / 'integrations/hermes' / SOUL).read_bytes())
+        before = self.snapshot()
+        self.assertIn('old render', self.call(*self.migrate, '--preview', code=2))
+        self.assertEqual(self.snapshot(), before)
+        plan, authorization = self.additive_preview(*options)
+        added = {line.split(' ', 1)[1] for line in plan.splitlines() if line.startswith('create ')}
+        launcher = self.toolkit / 'interrupt_test.py'
+        launcher.write_text(
+            'import os, sys\nfrom install import main\nfrom pipeline.update_session import UpdateSession\n'
+            'stop = sys.argv.pop(1)\noriginal = UpdateSession._install\n'
+            'def interrupt(self, folder, i, name, data):\n'
+            '    if name == self.receipt and stop == "before":\n        os._exit(42)\n'
+            '    original(self, folder, i, name, data)\n'
+            '    if name == self.receipt and stop == "after":\n        os._exit(42)\n'
+            'UpdateSession._install = interrupt\nraise SystemExit(main())\n', encoding='utf-8')
+        for stop in ('before', 'after'):
+            proc = subprocess.run([sys.executable, '-B', launcher, stop, self.home,
+                                   *self.migrate, *options, *authorization, '--apply'],
+                                  capture_output=True, cwd=self.root)
+            self.assertEqual(proc.returncode, 42, (proc.stdout, proc.stderr))
+            self.assertTrue(all((self.home / name).is_file() for name in added))
+            interrupted = self.snapshot()
+            self.assertIn('RECOVER', self.call(*options, '--preview', code=1))
+            self.assertEqual(self.snapshot(), interrupted)
+            settings.write_bytes(original + b'\n# Render-equivalent changes still change recovery inputs.\n')
+            self.assertIn('Recovery revision or settings', self.call(*options, '--apply', code=2))
+            self.assertEqual(self.snapshot(), interrupted)
+            settings.write_bytes(original)
+            expected = 'rolled_back' if stop == 'before' else 'applied'
+            self.assertIn(expected, self.call(*options, '--apply'))
+            if stop == 'before':
+                live = {n: v for n, v in self.snapshot().items() if not n.startswith('.seap-hermes-update/')}
+                self.assertEqual(live, before)
+        self.assertIn('NO_OP', self.call(*options))
+        self.dedicated('doctor', *options)
+
+    def test_additive_refuses_settings_drift_at_receipt_commit(self):
+        config = self.root / 'settings'
+        shutil.copytree(self.toolkit / 'pipeline/defaults', config)
+        options = ('--config-dir', config)
+        self.additive_fixture('--roles', 'reviewer', '--packs', 'core', 'kanban', settings=options)
+        before = self.snapshot()
+        _, authorization = self.additive_preview(*options)
+        launcher = self.toolkit / 'drift_test.py'
+        settings = config / 'seap.toml'
+        launcher.write_text(
+            'from pathlib import Path\nimport sys\nfrom install import main\n'
+            'from pipeline.update_session import BASES, UpdateSession\n'
+            'settings = Path(sys.argv.pop(1))\noriginal = UpdateSession._install\n'
+            'def install(self, folder, i, name, data):\n'
+            '    original(self, folder, i, name, data)\n'
+            '    if name == BASES:\n'
+            '        settings.write_bytes(settings.read_bytes() + b"\\n# fixture drift\\n")\n'
+            'UpdateSession._install = install\nraise SystemExit(main())\n', encoding='utf-8')
+        proc = subprocess.run([sys.executable, '-B', launcher, settings, self.home,
+                               *self.migrate, *options, *authorization, '--apply'],
+                              capture_output=True, cwd=self.root)
+        self.assertEqual(proc.returncode, 2, (proc.stdout, proc.stderr))
+        self.assertIn(b'settings or rendering changed', proc.stderr)
+        live = {n: v for n, v in self.snapshot().items() if not n.startswith('.seap-hermes-update/')}
+        self.assertEqual({n: v[1] for n, v in live.items()}, {n: v[1] for n, v in before.items()})
+        self.assertNotIn('RECOVER', self.call(*options, '--preview', code=2))
 
     def legacy_workspace(self, *roles, base=None):
         source = self.toolkit / WORKSPACE
