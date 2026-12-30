@@ -59,15 +59,20 @@ class HermesUpdate(unittest.TestCase):
         return {p.relative_to(self.home).as_posix(): (p.stat().st_mtime_ns, p.read_bytes())
                 for p in self.home.rglob('*') if p.is_file()}
 
-    def additive_fixture(self, *selection, transactional=False, settings=(), only=()):
+    def additive_fixture(self, *selection, transactional=False, settings=(), only=(), dedicated=False):
         old = self.root / 'previous-toolkit'
         shutil.copytree(self.toolkit, old)
         refs = [self.toolkit / name for name in ADDITIVE_REFS]
         for path in refs:
             path.unlink()
         self.source.write_bytes(b'# Base\n\nMiddle\n\nLast\n')
-        if only:
-            self.dedicated('install', *selection, *settings, '--only', *only, '--apply')
+        if dedicated or only:
+            filters = ('--only', *only) if only else ()
+            self.dedicated('install', *selection, *settings, *filters, '--apply')
+            self.dedicated('doctor', *settings)
+            before = self.home_snapshot()
+            self.assertFalse(self.dedicated('install', *settings, '--apply')['changed'])
+            self.assertEqual(self.home_snapshot(), before)
         else:
             self.call('--hermes', *selection, *settings, '--apply')
         if transactional:
@@ -84,8 +89,26 @@ class HermesUpdate(unittest.TestCase):
         token, = [line.split()[-1] for line in out.splitlines() if line.startswith('Migration seal: ')]
         return out, ('--expect-migration', token)
 
+    def home_snapshot(self):
+        return self.snapshot(), {p.relative_to(self.home).as_posix(): p.stat().st_mtime_ns
+                                 for p in (self.home, *self.home.rglob('*')) if p.is_dir()}
+
+    def assert_ordinary_install_refuses_additions(self):
+        self.assertNotIn('format', self.original)
+        self.assertNotIn('upstream', self.original)
+        before = self.home_snapshot()
+        for flags in (('--preview',), ('--apply',)):
+            self.assertIn('--migrate-additive', self.call(*flags, code=2))
+            self.assertEqual(self.home_snapshot(), before)
+        for flags in ((), ('--force',), ('--apply',), ('--force', '--apply')):
+            with self.subTest(flags=flags):
+                proc = self.dedicated('install', *flags, code=None)
+                self.assertEqual(self.home_snapshot(), before, (flags, proc.returncode))
+                self.assertEqual(proc.returncode, 2, (proc.stdout, proc.stderr))
+                self.assertIn('--migrate-additive', proc.stderr)
+
     def test_additive_default_creates_exactly_40_and_preserves_variants(self):
-        self.additive_fixture()
+        self.additive_fixture(dedicated=True)
         self.source.write_bytes(b'# Base\n\nMiddle\n\nNew\n')
         self.soul.write_bytes(b'# Local\n\nMiddle\n\nLast\n')
         config = self.soul.parent / 'config.yaml'
@@ -104,7 +127,7 @@ class HermesUpdate(unittest.TestCase):
         extra = self.soul.parent / 'skills/seap-kanban/references/local.md'
         extra.write_bytes(b'# Local reference\n')
         before = self.snapshot()
-        self.assertIn('delivery paths changed', self.call('--apply', code=2))
+        self.assert_ordinary_install_refuses_additions()
         plan, authorization = self.additive_preview()
         self.assertIn('MIGRATE_ADDITIVE', plan)
         additions = {line.split(' ', 1)[1] for line in plan.splitlines() if line.startswith('create ')}
@@ -131,6 +154,10 @@ class HermesUpdate(unittest.TestCase):
             self.assertEqual(self.snapshot()[key], before[key])
         doctor = self.dedicated('doctor')
         self.assertEqual(set(doctor['preserved_text']), {SOUL, route, absent, *variants})
+        stamped = self.home_snapshot()
+        for flags in ((), ('--force', '--apply')):
+            self.assertIn('transactional Hermes copy', self.dedicated('install', *flags, code=2))
+            self.assertEqual(self.home_snapshot(), stamped)
         stable = self.snapshot()
         self.assertIn('NO_OP', self.call())
         self.assertIn('NO_OP', self.call(*self.migrate, *authorization, '--apply'))
@@ -189,6 +216,7 @@ class HermesUpdate(unittest.TestCase):
 
     def test_additive_only_selection_rejects_unapproved_paths_and_keeps_unowned_text(self):
         self.additive_fixture('--roles', 'reviewer', '--packs', 'core', 'kanban', only=('seap-kanban',))
+        self.assert_ordinary_install_refuses_additions()
         unowned = 'profiles/reviewer/skills/seap-context/SKILL.md'
         path = self.home / unowned
         path.write_bytes(b'# Unowned fixture\n')

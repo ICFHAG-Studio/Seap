@@ -492,6 +492,8 @@ def manage(home, action, *, apply=False, roles=None, packs=None, linked=None, co
         raise ValueError('Force is only available for installation')
     stamp = distribution(expect_distribution)
     _receipt_fields(existing, files, selection)
+    if action == 'install' and existing is not None and not linked and existing['sources'].keys() != files.keys():
+        raise ValueError('Hermes delivery paths changed; see the separate --migrate-additive procedure in install.py')
     stamped_copy = existing is not None and existing.get('format') == 2
     engine = None
     if not linked and (stamped_copy or plain(home / UPDATE_DIR).exists()):
