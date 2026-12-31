@@ -58,20 +58,23 @@ def _key(identity):
     return identity.project, identity.board, identity.task, identity.epic, identity.workspace
 
 
+def _effective(event):
+    cause = event['cause']
+    if cause in ('work', 'evidence', 'defect'):
+        if event['mode'] == 'UNAVAILABLE' or event['missing']:
+            cause = 'fixture'
+        elif 'FAIL' in event['criteria'].values():
+            cause = 'defect'
+    return cause
+
+
 def decide(event, history=()):
     """History is ordered, oldest first. Only the current candidate's observations count."""
     ident = _validate(event)
     criteria = event['criteria']
     remaining = sorted(k for k, v in criteria.items() if v != 'PASS')
-    cause = event['cause']
-    if cause in ('work', 'evidence', 'defect'):
-        if event['mode'] == 'UNAVAILABLE' or event['missing']:
-            cause = 'fixture'
-        elif 'FAIL' in criteria.values():
-            cause = 'defect'
+    cause = _effective(event)
     action, reason, owner = ROUTES[cause]
-    if not remaining and cause == 'defect':
-        raise ValueError('A defect requires an outstanding criterion')
     attempts = []
     seen = set()
     previous = None
@@ -85,7 +88,7 @@ def decide(event, history=()):
         previous = prior
         if (prior.commit, prior.tree) != (ident.commit, ident.tree):
             attempts.clear()
-        elif prior.remaining_check == ident.remaining_check and old['cause'] == event['cause']:
+        elif prior.remaining_check == ident.remaining_check and _effective(old) == cause:
             attempts.append(old)
     if ident.run in seen:
         raise ValueError('Run already checkpointed; reconcile instead of redispatch')
@@ -93,8 +96,7 @@ def decide(event, history=()):
         remaining = sorted(criteria)
         action, reason = 'REVALIDATE', 'coordination'
     elif not remaining:
-        if cause in ('work', 'evidence'):
-            action, owner = 'HANDOFF', 'orchestrator'
+        action, reason, owner = 'HANDOFF', None, 'orchestrator'
     elif criteria[ident.remaining_check] == 'PASS':
         raise ValueError('Focus on an outstanding criterion')
     elif attempts and (reason or cause == 'defect'):

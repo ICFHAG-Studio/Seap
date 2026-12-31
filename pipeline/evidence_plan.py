@@ -90,7 +90,12 @@ def _execution(raw, label, *, task):
 
 
 def _snapshot(raw, work):
-    _fields(raw, {'roles', 'resources', 'conditions', 'completed'}, 'available')
+    _fields(raw, {'roles', 'resources', 'conditions', 'completed'}, 'available', optional={'probes'})
+    probes = _mapping(raw.get('probes', {}), 'probes')
+    for key, flags in probes.items():
+        if not flow.valid_id(key, 64):
+            raise ValueError('Invalid probe binding')
+        _items(flags, 'probe observations')
     roles = {}
     for role, offer in _mapping(raw['roles'], 'roles').items():
         _fields(offer, {'methods', 'scope', 'capabilities'}, f'role {role}')
@@ -106,6 +111,12 @@ def _snapshot(raw, work):
     for name, receipt in completed.items():
         _fields(receipt, {'commit', 'tree', 'verdict', 'source'}, f'completion receipt {name}')
     return roles, _items(raw['resources'], 'available resources'), conditions, completed
+
+
+def probe_key(plan, name, check, req):
+    return flow.pin(dict(candidate={k: plan[k] for k in ('commit', 'tree', 'engine', 'target')},
+                         ue=plan.get('ue'), task=name, check=check, role=req['role'],
+                         method=req['method'], scope=sorted(req['scope']), resources=sorted(req['resources'])))
 
 
 def _preflight(work, available, plan):
@@ -145,6 +156,11 @@ def _preflight(work, available, plan):
                 required.add('manual-necessity-reviewed')
             if absent := required - req['conditions']:
                 blockers['undeclared'] = sorted(absent)
+            for check in plan['tasks'].get(name, [name]):
+                key = probe_key(plan, name, check, req)
+                missing = required.difference(available.get('probes', {}).get(key, []))
+                if missing:
+                    blockers.setdefault('probes', {})[check] = dict(key=key, missing=sorted(missing))
         if req['method'] == 'UNAVAILABLE':
             blockers['method'] = ['UNAVAILABLE']
         missing_deps = req['depends'] - confirmed

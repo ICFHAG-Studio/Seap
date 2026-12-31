@@ -19,6 +19,14 @@ def sample(run='1', cause='resource', **kwargs):
 
 
 class Routing(unittest.TestCase):
+    def test_closed_cannot_park_and_normalized_replay(self):
+        event = sample(criteria={'build': 'PASS', 'cancel': 'PASS'})
+        for mode in ('worker', 'managed'):
+            self.assertEqual(handoff(event, decide(event), mode)['operation'], 'NO_TRANSITION')
+        old = sample('1', 'work', missing=['input'])
+        new = sample('2', 'evidence', missing=['input'])
+        self.assertEqual(decide(new, [old])['action'], 'ESCALATE')
+
     def test_replay(self):
         first = sample()
         for cause, action in [('resource', 'WAIT_RESOURCE'), ('quota', 'WAIT_COOLDOWN'),

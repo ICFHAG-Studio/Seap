@@ -175,6 +175,8 @@ On subsequent runs supply `--history first.json second.json` with all preceding 
 - The command only previews. `worker` proposes a deadline-free schedule for an authorized ready-origin worker on its own run after resolver handoff. Recheck host policy, task and run before using the tool and read back the event. For goal mode, review runs or unknown support use `unsupported` and keep a manual hold. Do not substitute a repeated input block. Scheduling does not notify or resume anyone.
 - `managed` requires an enrolled controller. For an immutable authenticated order with the exact criterion as topic use `integrations.hermes.coordination.routing.park_checkpoint(host, reference, event, history)`; only this explicit call can park and deliver. Keep the existing bridge answer, receipt and exit checks for wake. Do not release managed waits manually. Never mix paths.
 
+For interactive methods global conditions alone never establish readiness. Read `preflight[task].blockers.probes[check].key` from the planner, run the control on the actual target and record the observed condition names as an array under `available.probes[key]`. The binding includes candidate, task, check, method, role, scope and resources. Discard observations on environment or operator changes. This is not authentication.
+
 The CLI and delivered role instructions do not intercept direct host calls. Verify worker usage and receipt separately from file delivery; no background polling is installed.
 
 ## Stage the coordination rollout

@@ -33,10 +33,28 @@ class EvidencePlan(unittest.TestCase):
             task['conditions'].extend(required)
             self.assertNotEqual(evidence_plan.plan_verification(data)['status'], 'READY')
             data['available']['conditions'].update(dict.fromkeys(required, True))
+            result = evidence_plan.plan_verification(data)
+            probe = result['preflight']['import']['blockers']['probes']['Import']
+            data['available']['probes'] = {probe['key']: task['conditions'][:]}
             self.assertEqual(evidence_plan.plan_verification(data)['status'], 'READY')
         task['method'] = 'UNAVAILABLE'
         methods.append('UNAVAILABLE')
         self.assertNotEqual(evidence_plan.plan_verification(data)['status'], 'READY')
+
+    def test_no_shared_input_probe(self):
+        data = request()
+        flags = ['input-probed', 'target-confirmed']
+        data['available']['conditions'].update(dict.fromkeys(flags, True))
+        for name, task in data['tasks'].items():
+            task.update(method='AGENT_DRIVEN', role=name, scope=['src/' + name], conditions=flags)
+            data['available']['roles'][name] = dict(methods=['AGENT_DRIVEN'], scope=['src'], capabilities=['records'])
+        checks = evidence_plan.plan_verification(data)['preflight']
+        key = checks['import']['blockers']['probes']['Import']['key']
+        data['available']['probes'] = {key: flags}
+        checks = evidence_plan.plan_verification(data)['preflight']
+        self.assertEqual((checks['import']['status'], checks['export']['status']), ('READY', 'BLOCKED'))
+        data['candidate']['target'] = 'other'
+        self.assertEqual(evidence_plan.plan_verification(data)['preflight']['import']['status'], 'BLOCKED')
 
     def test_pass_and_missing_interaction(self):
         data = request()
