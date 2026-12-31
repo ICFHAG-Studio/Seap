@@ -221,7 +221,8 @@ class ProjectUpdate:
                 rule = UNREAL_VERIFICATION
                 local = self.local[rule]
                 owned = rule in self.record['files']
-                if self.record.get(UNREAL_SUPPRESSED):
+                if self.suppressed:
+                    # The first suppression migration must also leave local bytes opaque.
                     del incoming[rule]
                 elif rule not in bases and not owned:
                     if local is None:

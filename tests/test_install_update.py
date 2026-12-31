@@ -330,6 +330,30 @@ class InstallUpdate(unittest.TestCase):
         self.assertEqual(path.read_bytes(), matching)
         self.assertNotIn(SUPPRESSED, json.loads((self.project / UE_RECEIPT).read_bytes()))
 
+    def test_unreal_report_rule_edited_before_suppression_migration(self):
+        for encoding in ('utf-8', 'utf-16'):
+            with self.subTest(encoding=encoding):
+                self.project = self.root / encoding
+                self.project.mkdir()
+                path = self.legacy_report_rule()
+                self.change_report_rule()
+                path.write_bytes('Local rule\n'.encode(encoding))
+                before = self.tree()
+                self.assertIn('UPDATE', self.run_install('--diff'))
+                self.assertEqual(self.tree(), before)
+                self.assertIn('UPDATE', self.run_install('--apply'))
+                self.assertEqual(self.tree()[RULE], before[RULE])
+                self.assert_report_rule_suppressed()
+                ledger = json.loads((self.project / LEDGER).read_bytes())
+                self.assertIn('.seap/README.md', ledger['bases'])
+                readme = self.toolkit / 'pipeline/defaults/README.md'
+                updated = readme.read_bytes() + b'\n<!-- unrelated update -->\n'
+                readme.write_bytes(updated)
+                self.assertIn('UPDATE', self.run_install('--apply'))
+                self.assertEqual((self.project / '.seap/README.md').read_bytes(), updated)
+                self.assertEqual(self.tree()[RULE], before[RULE])
+                self.assert_report_rule_suppressed()
+
     def test_unreal_report_rule_removal_after_migration_and_proven_base_control(self):
         for proven in (True, False):
             with self.subTest(proven=proven):
