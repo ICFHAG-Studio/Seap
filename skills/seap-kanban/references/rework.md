@@ -1,6 +1,6 @@
 # Preserve one verification chain
 
-Use the Flow v1 history for the same criterion and cause. Neither a later run nor progress elsewhere fixes an unchanged obstacle. Escalate an unchanged retry to the coordinator for a different method or a bounded ruling; preserve earlier decisions and never reset host counters.
+Before retrying, check earlier attempts for the same criterion and cause. A new run or progress on another check does not remove the blocker. If it recurs unchanged, ask the coordinator for a different method or a decision on that specific blocker. Keep earlier decisions and do not reset host counters.
 
 Inspect the latest review and QA findings, live graph, writer workspace and downstream holds. Match existing correction work by candidate, defect and required outcome. A stale comment or a completed writer card does not mean that the writer has resumed.
 

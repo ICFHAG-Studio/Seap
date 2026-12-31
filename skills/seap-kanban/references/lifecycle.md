@@ -1,10 +1,10 @@
 # Lifecycle, clarification and scheduled waits
 
-## Flow v1 checkpoint
+## Before pausing or retrying a task
 
 Save one ordered JSON checkpoint per run in the approved private evidence directory, using the example in `docs/workflow.md` in the trusted toolkit. Keep a stable criterion ID and condition, evidence locator, current pair and all verdicts. Before waiting or retrying run `python -B -m pipeline.next_step current.json --history prior.json --hermes worker` there from the toolkit with absolute evidence paths. Omit history only on the first run. Use `managed` instead for an enrolled bridge; never mix paths. Unknown policy, goal mode, review runs, missing tools or unresolved ownership: use `unsupported` and preserve the hold.
 
-For an authorized ready-origin worker only, confirm resolver delivery and release disposition first, compare live task/run and pair again, then use the returned `kanban_schedule` arguments on the same board with no timer and read back scheduled. This parks; it does not wake. Managed orders go to the authenticated controller. Verify parent edges separately. Never substitute needs_input on refusal. Do not requeue on ESCALATE, REVALIDATE or AWAIT_DECISION: reconcile with the named owner first. A HANDOFF still needs the original gates.
+An authorized worker can pause only its own run, and only if it claimed the task from `ready`. Confirm that the person responsible for unblocking the task received the request and that any resource releases are accounted for. Check the current task, run, commit and tree again. Use the returned `kanban_schedule` arguments without a timer and confirm that the board now shows `scheduled`. This does not resume the run. Send managed requests to the authenticated controller and verify prerequisite links separately. Do not substitute `needs_input` on refusal. On `ESCALATE`, `REVALIDATE` or `AWAIT_DECISION`, contact the named owner before retrying. `HANDOFF` does not waive review or tests.
 
 Use `docs/workflow.md` in the trusted checkout for supported operations and the selected host's actual policy for board transitions. If either the operation or authority is missing, retain the hold in a manual ledger and name the next owner. Never invent a command or map an unknown state by similarity.
 

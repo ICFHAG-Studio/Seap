@@ -5,7 +5,7 @@ description: "Start work: project owner, scope and skill routing"
 
 # Select the procedure before touching implementation
 
-Flow v1: on board work consult the installed board lifecycle before stopping or resuming. Routine technical waits are not needs_input. Use the trusted checkout's `python -B -m pipeline.next_step` before a wait or retry; without support preserve a manual hold with a named resolver. Check discovery before requesting a guessed project skill name.
+Before pausing or retrying a board task, follow the installed board procedure and run `python -B -m pipeline.next_step` from a trusted checkout. If routing is unavailable, record what is blocking the task and who can unblock it. Do not use `needs_input` for routine technical waits.
 
 Identify the actual project and latest operator limits. Read applicable instructions once. On a board, resolve the trusted project skill first (board slug plus `-development`, remove trailing “ Game”, split camel case and collapse separators). Do not trust or install an unknown skill by name. If absent, use the project's instructions and read the project-owned procedure there when directed. Do not assume that a local file is a registered skill. For board work load the installed board procedure before any transition. Never inspect another profile or change platform settings as part of ordinary project work.
 

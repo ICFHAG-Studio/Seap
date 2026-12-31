@@ -54,11 +54,25 @@ A crash is a failure of the run, not evidence that a specific assertion failed.
 
 Run `python -B -m pipeline.evidence_plan` from a SEAP checkout that contains the planner, with Python 3.11 or newer. Give it a schema 1 JSON request: the frozen candidate identity, checks for each task, distinct interaction checks for a group, and a current availability snapshot. For each task and interaction, declare the execution method, responsible role, repository-relative scope, required resources, capabilities, conditions and dependencies.
 
-The preflight is executable; the acceptance checks themselves are not run by the planner. It compares the requested method, scope and capabilities with the role's declared offer, looks for the named resources and requires every named condition to be `true`. A dependency names a task or interaction, not an individual task check. It needs a completion receipt with `source: "observed"`, `verdict: "PASS"` and the exact candidate commit and tree, with its own dependencies confirmed. Unknown dependencies and cycles are invalid input.
+The planner checks prerequisites; it does not run tests. It compares the requested method, scope and capabilities with what the role declares it can do. The named resources must be available and every required condition must be `true`. A dependency names a task or interaction, not an individual check. It needs a completion receipt with `source: "observed"`, `verdict: "PASS"` and the exact candidate commit and tree, with its own dependencies confirmed. Unknown dependencies and cycles are invalid input.
 
 Read `preflight` for each task's and interaction's status and blockers. Exit `0` (`READY`) means the selected checks are executable according to the supplied snapshot; exit `1` (`BLOCKED`) means to inspect `reason` and the blockers, resolve the prerequisites with their owners, then refresh the request. Exit `2` (`ERROR`) means to fix the input before retrying. A blocked check is not waived. The returned `plan` is the complete input to `pin` and `verify`; `selected_checks` is only a scheduling recommendation, never a replacement for the plan.
 
 For a real handoff, add `--project ROOT` after the request path. Use Git on `PATH` and point `ROOT` at the clean, frozen worktree root with its approved project settings. This checks the exact commit and tree, requires the SEAP verification provider and permitted group size, and checks any required Unreal `ue` descriptor identity. Use the same harness selection as for `pin` and `verify` (`--harness hermes` after the request path if selected explicitly). Without `--project`, `READY` is only a snapshot consistency result. In either case the planner cannot authenticate the snapshot, reserve resources, grant scope or authority, dispatch work, approve anything, observe execution or waive a gate. Follow the [evidence workflow](workflow.md#check-the-evidence) for independent approval and final verification.
+
+### Choose how to run each check
+
+Set `method` in the planner request to match how the check will run:
+
+| Method         | Required observations                                  |
+| -------------- | ------------------------------------------------------ |
+| `AUTOMATED`    | Runs unattended; no interactive input probe.           |
+| `AGENT_DRIVEN` | Confirm `input-probed` and `target-confirmed`.         |
+| `ASSISTED`     | Also confirm `operator-ready` and `channel-confirmed`. |
+| `MANUAL_ONLY`  | Also confirm `manual-necessity-reviewed`.              |
+| `UNAVAILABLE`  | The planner cannot mark the check ready.               |
+
+Legacy method names retain their existing behavior. For interactive checks, global conditions alone are not enough. Read the key at `preflight[task].blockers.probes[check].key`, run the input probe on the actual target and record the observed condition names as an array under `available.probes[key]`. Each key identifies the candidate, task, check, method, role, scope and resources. Discard observations if the environment or operator changes. These records describe prerequisites, not proof that the test ran.
 
 ### Run a disposable preflight
 
@@ -145,7 +159,7 @@ python -B -m pipeline.evidence_plan "$SCRATCH/request.json" --project "$ROOT" --
   --controller "$CONTROLLER" --controller-commit "$CONTROLLER_COMMIT" --controller-tree "$CONTROLLER_TREE"
 ```
 
-The planner checks the controller's exact clean Git pair before and after invoking its read-only `pin` on the complete plan. The resulting fingerprint must match the existing approved pin; this does not repin by approval, run `verify`, or authenticate who approved it. Use only a trusted controller checkout with no local or ignored executable overrides. Do not point the flag at the candidate or use a new pin to bypass a mismatch. If the original controller is unavailable, stop rather than substituting another distribution.
+The planner checks the controller's clean commit and tree before and after running its read-only `pin` on the full plan. The result must match the approved pin. This comparison does not create a new approval, identify the approver or run `verify`. Use a trusted controller checkout without local or ignored executable overrides. Do not point the flag at the candidate or use a new pin to bypass a mismatch. If the original controller is unavailable, stop rather than substituting another distribution.
 
 The planner reruns preflight for the missing checks and recommends only those checks if their prerequisites are met. If it blocks, stop and resolve the cause; changed identities or requirements need fresh review and evidence, not a narrower plan. Preserve prior results and failures, add only newly observed results, and run `verify` from the original approved controller against the **full** plan using the independently recorded approved pin. An evidence-only recommendation is not a passing report or permission to land.
 

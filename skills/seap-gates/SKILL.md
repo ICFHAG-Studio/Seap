@@ -5,7 +5,7 @@ description: Review a frozen group and interpret QA evidence.
 
 # Review a frozen group and interpret QA evidence
 
-For interactive acceptance declare the Flow v1 method and prerequisite conditions in the evidence planner before dispatch. A visible window is not an input probe. Require a target-bound control, a named trigger and observer, and a confirmed return channel before assisted checks. Missing capability means preparation, not a product failure.
+Before assigning an interactive check, declare its `method` and prerequisites in the evidence planner. Probe input on the actual target; seeing a window is not enough. For an assisted check, identify who triggers the action and who observes it, and confirm how they will report the result. If a prerequisite is missing, prepare the test setup; do not report a product failure.
 
 D: documentation review. S: bounded change with tests and explicit reviewer QA decision. M: behavior requires QA. L: architecture, shared contracts or migration require design, QA and documentation. Use the highest tier in a group. Freeze only when all writers are ready and unrelated edits excluded. Pin commit, tree, members and required scenarios. Check each task plus interactions. New changes invalidate old evidence. FAIL means observed failure, BLOCKED missing trustworthy prerequisites, NOT RUN missing execution. Do not merge on an incomplete gate.
 

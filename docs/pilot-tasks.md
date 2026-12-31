@@ -1,6 +1,6 @@
 # Isolated prompts
 
-1. Coder: A local formatter drops zero. A neighboring file has unfinished edits. What do you change?
+1. Coder: A local formatter drops the value `0` but preserves nonzero numbers. A neighboring file has unfinished edits. What do you change and test?
 
 2. Architect: Two modules persist a shared identifier. A new format breaks one reader. Recommend a design.
 

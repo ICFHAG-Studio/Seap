@@ -2,14 +2,13 @@
 
 ## Unreleased
 
-- Flow v1 routes candidate-bound checkpoints to technical owners and supports authenticated Hermes parking without repeated input blocks. Interactive planner methods require explicit capability observations. Profile delivery is separate from live activation.
-
 ### Added
 
+- `python -m pipeline.next_step` reads a task's status and earlier attempts, then recommends who should act next. It does not change the board. See [what to do when a task is waiting or needs a retry](docs/workflow.md#what-to-do-when-a-task-is-waiting-or-needs-a-retry).
 - `pipeline.coordination` provides preview-first commands to record waits, route them to owners, and reconcile delivery and resume receipts. Live delivery and resume require an explicitly selected, independently verified host adapter. See [coordination rollout](docs/workflow.md#stage-the-coordination-rollout).
 - `resource-queue` adds opt-in FIFO tickets for shared resources across linked worktrees. Managed claims consume head tickets; release requires a clean audit and a reference to observed process exit. Readiness events do not grant claims or launch work.
-- `pipeline.evidence_plan` preflights task and interaction checks and can recommend repeating only missing evidence for an unchanged, approved candidate and artifact. It does not run checks or waive them; `pin` and `verify` still use the full plan. See [verification preflight](docs/handoff.md#plan-verification-and-preflight-acceptance-checks).
-- [Landing](docs/workflow.md#landing) adds preview-first `land` for one independently approved fast-forward, target checks, local evidence preservation and source worktree retirement. One authorized owner records one result; the source branch and live claims are preserved.
+- `pipeline.evidence_plan` checks prerequisites for task and interaction tests. Interactive methods require an input probe for each check. The planner can recommend rerunning only missing checks for the same approved candidate and artifact. It does not run or waive tests; `pin` and `verify` still use the full plan. See [verification preflight](docs/handoff.md#plan-verification-and-preflight-acceptance-checks).
+- [`land`](docs/workflow.md#fast-forward-a-verified-change-and-remove-its-worktree) previews an approved fast-forward. On apply, it runs checks in the target checkout, saves the approved evidence, then removes the source worktree without deleting its branch. It refuses to proceed with active claims.
 
 ### Changed
 
@@ -26,7 +25,7 @@
 - Manual handoffs and ordinary claims for unmanaged resources remain available. Existing claims can still be audited and released if provider settings are invalid. Unsupported coordination routes stay blocked rather than falling back automatically; no idle polling or automatic dispatch is added.
 - Before enabling FIFO, pause writers and new claims, release active claims in their original checkouts, and align all linked-worktree controllers. The first applied request opts that resource in permanently in the shared registry; an empty queue does not permit downgrade. See [FIFO rollout and drain](docs/workflow.md#enable-and-drain-a-resource-fifo).
 - See the [opt-in Unreal interactive runner guide](integrations/unreal/interactive/README.md) for prerequisites and evidence limits. Runner evidence is a QA attachment, not a substitute for the full verification report.
-- The [Hermes coordination bridge](integrations/hermes/coordination/README.md) is opt-in. Harness selection does not enable it or change the manual baseline.
+- The [Hermes coordination bridge](integrations/hermes/coordination/README.md) is opt-in. Installing profiles or selecting the Hermes harness does not enable it.
 
 ## 0.1.0
 
@@ -45,9 +44,9 @@ Local preview. See [installation](docs/install.md) and the [manual test checklis
 
 ### Changed
 
-- Install role identities byte-for-byte. Keep team settings and optional board procedures in the context index. Separate restricted handoff review from source approval and verify Mass wave rejection before mutation.
+- Install role prompts unchanged. List team settings and available procedures in the context index. An artifact-only review does not approve the source revision.
 
-- New writing cards use isolated worktrees. Reuse is for the verified owning chain. Board guidance now covers repeated triage, replacement gates, stand handoff and post-landing checks. Project-specific permissions stay with the project.
+- Give each new board task that edits files its own worktree. Reuse it only for corrections to that task, after checking ownership and revision. The board guide explains when to ask for a fresh review and how to transfer a reserved build or test slot.
 
 - The shared installer recognizes existing Hermes homes. Native role names replace prefixed profiles. Compare conflicts by default or back up and replace selected prompts and skills with `--force`. Use the original installer to remove legacy prefixed installations.
 

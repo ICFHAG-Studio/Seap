@@ -6,7 +6,7 @@ Coordinate in direct chats. Record scope, readiness, evidence and the next owner
 
 Use a separate, read-only checkout pinned to an approved previous SEAP revision. Run coordination and gate commands there with `--project` pointing to the assigned Git root. The candidate must not control its own gate. Follow the [group preflight](workflow.md#before-starting-a-group), then use the [task compass](task-compass.md) to select the domain, exact paths and required reading.
 
-Use [`claim`, `audit` and `release`](workflow.md#one-map-two-tasks) from the controller. Keep the owner, original root, base and run ID in the handoff. Audit before editing, before committing and after hooks; stop on unexpected paths or changes you cannot account for. At a group handoff, stop writing and leave release to the designated owner after the final audit. Release is not approval.
+Use [`claim`, `audit` and `release`](workflow.md#reserve-files-and-shared-resources) from the controller. Keep the owner, original root, base and run ID in the handoff. Audit before editing, before committing and after hooks; stop on unexpected paths or changes you cannot account for. At a group handoff, stop writing and leave release to the designated owner after the final audit. Release is not approval.
 
 For a compatible group, the coordinator feeds `batch` actual readiness events and elapsed time since the first ready event. Do not invent readiness to get `FREEZE`. Follow the [group workflow](workflow.md#review-and-verification) and carry one frozen commit/tree pair through review and required QA. For a small standalone task, use a scoped handoff and focused checks, not an artificial group. Documentation-only work normally requires link and example checks and independent documentation review, not a build artifact. Use the highest applicable gate when documentation is part of a higher-risk group.
 
@@ -50,11 +50,11 @@ Stop on an extraction error or a mismatch between the extracted bytes and the ap
 
 Expect the self-hosting smoke tests to pass. Run any additional checks required by the approved plan there as well. Report a mismatch, failure or missing check instead of substituting results from a live checkout.
 
-## Landing
+## Apply the verified change
 
-Follow the [Landing workflow](workflow.md#landing): one authorized owner previews and applies the same independently approved `land` request from a separate read-only controller. The bootstrap controller at `b09c8de` does not have `land`. Arrange approval, `pin` and `verify` on an approved controller revision that supports the command; do not switch to the candidate or reuse a pin from a different distribution. If no approved controller is available, stop and leave the target and source intact.
+Follow the [`land` procedure](workflow.md#fast-forward-a-verified-change-and-remove-its-worktree). Use a separate approved controller that supports `land` for `pin`, `verify`, preview and apply. Do not switch to the candidate or reuse a pin from another distribution. If no approved controller supports `land`, leave both checkouts intact.
 
-The owner keeps the exclusive reservation through the final readback and records one outcome in the existing handoff. `LANDED` includes the verified fast-forward, target checks, evidence preservation and source worktree retirement, with the source branch retained. For `BLOCKED`, record the observed progress and retain evidence for recovery; do not complete retirement separately. Put disposable probes in approved scratch and retained records in approved private evidence locations, never in loose siblings beside the worktrees.
+The owner keeps the exclusive reservation until the result is confirmed and records it in the existing handoff. On `BLOCKED`, record which steps completed and keep the evidence for recovery. Do not remove the source worktree separately. Keep disposable probes in approved scratch and retained records in approved private storage, not alongside the worktrees.
 
 ## Preserve what generalizes
 

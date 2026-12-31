@@ -5,7 +5,7 @@ description: "Audit profile routing, delivery and prompt costs"
 
 # Audit profile routing, delivery and prompt costs
 
-For Flow v1 report installation, configured policy, tools, enabled bridge, isolated verification and observed live receipt separately. A successful doctor or schedule is not resolver delivery. Compare native repeated needs_input against a scheduled control on a disposable board; never reset recurrence counters.
+When auditing board waits, report separately what was installed, what the policy allows, which tools are available, whether the bridge is enabled, what passed in isolation and what the live host recorded. A successful `doctor` check or a `scheduled` task does not show that the responsible person received the request. On a disposable board, compare repeated `needs_input` calls with a scheduled wait; do not reset recurrence counters.
 
 Inventory the requested profile, host version and project context without changing settings. Inspect the profile-specific enabled list, auto-load names, external directories and opt-out marker. Match names to actual resolved paths. Compare canonical files and mirrors by content, including references. Preserve divergent edits for reconciliation.
 

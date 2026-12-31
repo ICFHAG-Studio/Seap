@@ -128,4 +128,3 @@ class LocalInstall(unittest.TestCase):
         self.launch('--apply')
         self.assertEqual(first, self.exclude.read_bytes())
         self.assertIn(b'AGENTS.md', self.git('status', '--porcelain'))
-

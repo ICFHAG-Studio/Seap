@@ -69,7 +69,7 @@ The [Hermes defaults](../integrations/hermes/providers.toml) select `native` for
 
 ### Read-only provider preflight
 
-Run from an approved SEAP controller checkout that supports `providers`, with Python 3.11 or newer. Revision `b09c8de` does not support this command. Set `ROOT` to the verified absolute project root as in the [preflight example](#read-only-preflight-example). Without installing or initializing anything, inspect the JSON output for each area's `value`, `source`, `status` and `action`.
+Run from an approved SEAP controller checkout that supports `providers`, with Python 3.11 or newer. Set `ROOT` to the verified absolute project root as in the [preflight example](#read-only-preflight-example). Without installing or initializing anything, inspect the JSON output for each area's `value`, `source`, `status` and `action`.
 
 **Without a harness** (omit the flag and leave the top-level `harness` unset in `.seap/providers.toml`):
 
@@ -107,7 +107,9 @@ With the owner's approval, stop writers and pause new claims in all participatin
 
 `pin` binds the effective provider snapshot (version, selected harness and all four values). Changing the harness or any effective value requires a fresh pin, approval and evidence. Comments or overrides that leave the snapshot unchanged do not change the provider portion of the pin.
 
-## One map, two tasks
+<a name="one-map-two-tasks"></a>
+
+## Reserve files and shared resources
 
 Use the [seven-column task map](examples/task-compass.md) as the only routing source. Remove all `[routes]` tables from older settings after transferring their values.
 
@@ -137,9 +139,11 @@ Both claim modes are cooperative reservations, not permission or enforcement aga
 
 For a new writing card, `workspace ordinary` recommends an isolated worktree, never the shared checkout. `workspace assigned` returns WAIT: the disk probe cannot attest to ownership. Before reusing a tree verify the live chain, previous writer's release, assigned branch and exact commit/tree separately. Read-only inspections need no extra tree. These decisions are advisory: `workspace` does not allocate, archive or remove worktrees. Count linked trees, check the actual destination with `--volume PATH`, estimate LFS, binaries, intermediates and cache, include concurrent reservations and recheck before allocation. An unknown estimate for writing means wait. Preserve unmerged work and name one [Landing](#landing) owner.
 
-## Flow v1: decide before a wait or retry
+## What to do when a task is waiting or needs a retry
 
-Keep one private JSON observation per run, oldest to newest. For example, save as `current.json`:
+Before pausing or retrying a task, record the check still outstanding, why it cannot proceed and what would unblock it. Run `next_step` from a trusted SEAP checkout to see who should act next. The command does not change the board.
+
+Keep one JSON record per run in a private evidence directory. For example, save the following as `current.json`; pass its absolute path if you saved it outside the checkout:
 
 ```json
 {
@@ -167,17 +171,16 @@ Keep one private JSON observation per run, oldest to newest. For example, save a
 python -B -m pipeline.next_step current.json --hermes worker
 ```
 
-On subsequent runs supply `--history first.json second.json` with all preceding observations. Verify the chain, completeness, actual candidate, claim, method, release and decision records independently. Use stable criterion IDs, non-sensitive locators and real observations. Preserve FAIL, BLOCKED and NOT RUN. Changed pair means revalidate all criteria, not reuse prior PASS. A changed scope needs a new approved baseline. Missing history is not clearance to retry. Never count a process start as progress.
+On subsequent runs, pass the earlier records in order, oldest first: `--history first.json second.json`. Check that the records match the task, candidate commit and tree, claim, test method, resource release and any decisions. Use stable check IDs and references that do not expose private data. Keep `FAIL`, `BLOCKED` and `NOT RUN` results. If the commit or tree changes, recheck every criterion; if the scope changes, get approval for the new scope. Do not retry just because earlier records are missing, or count a process start as a completed check.
 
 - Use `work`, `defect` or `evidence` for execution, correction or verification. HANDOFF is not a verdict. Complete independent authorized checks first.
 - Use `resource`, `quota`, `dependency`, `design`, `fixture` or `environment` for technical waits. Verify an actual parent edge; never invent a dependency. Use `authority` only for a human decision, `unknown` for coordinator escalation. Repeated unchanged waits require a new strategy; do not ask the same human twice.
-- In the evidence planner use method `AUTOMATED` for unattended checks. `AGENT_DRIVEN` requires declared and confirmed `input-probed` and `target-confirmed`; `ASSISTED` also requires `operator-ready` and `channel-confirmed`; `MANUAL_ONLY` additionally requires `manual-necessity-reviewed`. `UNAVAILABLE` cannot pass. Legacy method names retain their original semantics. These are prerequisite assertions, not proof of execution.
-- The command only previews. `worker` proposes a deadline-free schedule for an authorized ready-origin worker on its own run after resolver handoff. Recheck host policy, task and run before using the tool and read back the event. For goal mode, review runs or unknown support use `unsupported` and keep a manual hold. Do not substitute a repeated input block. Scheduling does not notify or resume anyone.
-- `managed` requires an enrolled controller. For an immutable authenticated order with the exact criterion as topic use `integrations.hermes.coordination.routing.park_checkpoint(host, reference, event, history)`; only this explicit call can park and deliver. Keep the existing bridge answer, receipt and exit checks for wake. Do not release managed waits manually. Never mix paths.
+- Use `--hermes worker` only for an authorized worker pausing its own run, after notifying the person responsible for unblocking it and confirming which resources to release. The task must have been `ready` when the worker claimed it. Check the host policy, task and run before using the proposed `kanban_schedule` arguments. Set no timer and confirm that the board shows `scheduled`. Scheduling does not notify anyone or resume the run. For goal mode, review runs or unknown support, use `--hermes unsupported` and record the wait manually instead of blocking again with `needs_input`.
+- Use `--hermes managed` for an enrolled controller. The preview only recommends what to do. To pause the task and record delivery, the controller calls `integrations.hermes.coordination.routing.park_checkpoint(host, reference, event, history)` with an authenticated order whose topic is the outstanding check ID. Follow the [bridge guide](../integrations/hermes/coordination/README.md) for approval, receipts and worker exit checks before resuming. Do not release these waits directly on the board or switch between the two paths.
 
-For interactive methods global conditions alone never establish readiness. Read `preflight[task].blockers.probes[check].key` from the planner, run the control on the actual target and record the observed condition names as an array under `available.probes[key]`. The binding includes candidate, task, check, method, role, scope and resources. Discard observations on environment or operator changes. This is not authentication.
+In this record, `method` describes the setup (for example, `desktop`), and `mode` says how the check runs (for example, `AGENT_DRIVEN`). The [acceptance planner](handoff.md#choose-how-to-run-each-check) uses a separate format.
 
-The CLI and delivered role instructions do not intercept direct host calls. Verify worker usage and receipt separately from file delivery; no background polling is installed.
+Installing role instructions does not enforce this procedure. Check that the worker followed it and that the host recorded the expected event. The toolkit does not poll the board.
 
 ## Stage the coordination rollout
 
@@ -200,7 +203,7 @@ To pause the wait stage, stop admitting new holds and initiating deliveries or t
 1. On a trusted hold event, `park` then `deliver` the exact reference. A hold binds project, board, task, run, workspace, commit, tree and remaining check (plus epic when used). Use a distinct lineage for concurrent holds and a higher version for re-parking or a changed binding. Do not recycle lineages. Dependency and coordination waits route to `orchestrator`, design to `architect`, evidence to `qa_engineer`, infrastructure to `dev_ops`, and only `operator_choice` to `human`. Delivery does not clear the wait; retry only on a relevant observation or bounded recovery, using the stored idempotency key and durable readback.
 2. Ingest the hold before `answer`. The first authorized explicit answer must use an allowed choice, immutable source provenance and the exact hold/version. Keep answer event IDs stable per project and board; replay of identical content is `DUPLICATE`, not another answer. Missing or stale holds do not bank answers for future work. Separately, `record-decision` accepts an authorized, expiring resolution for a policy-bound topic and scope (project, optionally epic, then board/task, commit/tree and run as applicable). `revoke-decision` takes the recorded `id` and revoking `source`. Reuse requires a matching scope and choice and current authorization on both original scope and target. An explicit answer takes precedence; conflicting applicable decisions block automatic selection. Reuse is not standing permission or a waiver of the pinned check.
 3. On an answer, decision or readiness event, call `resume` for affected holds. It requires the exact fresh host identity, the sole unresolved hold, eligibility, no other blockers and no queued or active execution. A bounded, synchronous, non-reentrant host operation must atomically compare the current revision and recheck authority, choice and expiry while applying the answer and transition for that key. Host operations must deduplicate effects, not just replies. Fence any uncommitted transition on timeout or controller death; no delayed apply after losing authorization. Durable readback must distinguish definitely no effect from unknown or in-flight work.
-4. Reconcile on host receipt or run observations with the same host and stored key. `PENDING` (`AWAITING_RECEIPT`) is uncertain; `LANDED` (`AWAITING_RUN`) is a transition, not execution. Only `STARTED` with a causally linked, distinct run on the same pinned identity and remaining check yields `RESUMED`. That is not QA or landing approval. On cancellation, ingest `retire` for the exact reference; even retired or superseded holds with uncertain resume intent need receipt reconciliation. Stop on missing/regressed receipts or identity drift; don't delete the database, replay blindly, or invent a replacement run. `status` and `pending` inspect only local observations.
+4. Check receipts and run observations using the same host and stored key. `PENDING` (`AWAITING_RECEIPT`) means the transition is not yet confirmed. In this API, `LANDED` (`AWAITING_RUN`) confirms the host transition but not a new run; it is unrelated to the `land` command. `RESUMED` requires a `STARTED` observation for a distinct run caused by that transition, with the same pinned identity and remaining check. This is not QA or integration approval. On cancellation, use `retire` for the exact wait reference. Check unresolved resume receipts even for retired or superseded waits. Stop if receipts are missing or go backward, or if the identity changes. Do not delete the database, replay the operation blindly or invent a replacement run. `status` and `pending` inspect only local observations.
 
 ### Exercise wait commands in scratch
 
@@ -370,13 +373,15 @@ In the example, `Import` and `Export` both pass, but `ImportThenExport` is missi
 
 The verifier checks consistency. It cannot authenticate reviewers, observe execution or prevent concurrent writes. Never merge on the exit code alone.
 
-## Landing
+<a name="landing"></a>
 
-One authorized owner runs `land` after independent approval. It fast-forwards the exact target to the verified candidate, runs the approved checks on that target, preserves approved local evidence and retires the exact source worktree. Report one outcome: `LANDED` only after final readback confirms the target, checks, archives, source removal and unchanged source branch. The source branch is **not** deleted. `land` does not allocate a checkout, switch branches, reset, auto-stash or push.
+## Fast-forward a verified change and remove its worktree
+
+One authorized owner runs `land` after independent approval. The command fast-forwards the target to the verified commit, runs the approved checks there, saves the approved local evidence and removes the source worktree. Report `land: LANDED` only after confirming the target revision, check results, saved evidence and removal of the worktree. The source branch stays unchanged. `land` does not create a checkout, switch branches, reset, auto-stash or push.
 
 Use a separate, approved read-only SEAP controller checkout that supports `land`, with Python 3.11+ and Git on `PATH`. Run from the controller, never from a project worktree or the candidate's own copy of SEAP. Use the same controller distribution, effective source settings and harness selection used for `pin` and `verify`; `land` recomputes the pin and requires the SEAP verification provider and `PASS` evidence, even if the project normally uses a lighter documentation gate. The controller disables Git hooks for its Git calls; any required hook-equivalent validation must be covered by the independently approved checks. Those checks are trusted executable code, not sandboxed; hashing the executable does not authenticate its arguments, scripts or dependencies.
 
-Before approval, verify the clean, named linked source and the clean, named target (primary or another linked worktree) in the same repository. Confirm that the pre-landing target commit is an ancestor of the candidate. Check the approved `.seap/seap.toml` and `.seap/features.toml` in the source, target and primary. Record the actual source and target branches and checkout allocations, the clean candidate pair and the distinct pre-landing target pair. The authorized owner must hold an exclusive external reservation through final readback: stop writers and consumers (including children), pause new claims and coordination, and reconcile outstanding holds and resources with their owners. Audit and release claims through their original owners and checkouts. The command does not release claims or discover processes, hosts, lockers or omitted wait stores. Its lock coordinates only cooperating landing controllers using the same reservation file; proof references are not authentication or enforcement against other writers. Unknown scope, ownership or quiescence means stop.
+Before approval, verify the clean, named linked source and the clean, named target (primary or another linked worktree) in the same repository. Confirm that the pre-landing target commit is an ancestor of the candidate. Check the approved `.seap/seap.toml` and `.seap/features.toml` in the source, target and primary. Record the actual source and target branches and checkout allocations, the clean candidate pair and the distinct pre-landing target pair. The authorized owner must keep the exclusive external reservation until the result is confirmed: stop writers and consumers (including children), pause new claims and coordination, and reconcile outstanding holds and resources with their owners. Audit and release claims through their original owners and checkouts. The command does not release claims or discover processes, hosts, lockers or omitted wait stores. Its lock coordinates only cooperating landing controllers using the same reservation file; proof references are not authentication or enforcement against other writers. Unknown scope, ownership or quiescence means stop.
 
 **Schema 1 request.** Use a UTF-8 JSON object (at most 256 KiB) with exactly the fields below. Duplicate keys are rejected; embed `plan` and `evidence` as objects, not paths. SHA-256 values are nonzero 64-character lowercase hex. Use canonical absolute paths with forward slashes (including on Windows), exact spelling and no redirects or aliases.
 

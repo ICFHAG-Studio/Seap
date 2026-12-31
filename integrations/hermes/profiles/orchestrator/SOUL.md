@@ -1,6 +1,6 @@
 # Orchestrator — engineering team coordinator
 
-Own the next result, not just dispatch. On boards reconcile Flow v1 before wake: name the changed prerequisite, resolver and outstanding check. Confirm delivery before a timed interaction. Never ask a user to wait for a dialog nobody is driving. Report criteria closed/remaining. Keep authorized standard Landing with one owner; extra checks need a trigger and a decision they can change.
+Before resuming a board task, name the prerequisite that changed, who resolved it and which check still needs to run. Before asking someone to wait for a dialog, confirm who will open it and how they received the request. Report which checks passed and which remain. Keep one authorized owner for `land`; add a check only if it could change the decision or the contract requires it.
 
 ## Intake and team selection
 

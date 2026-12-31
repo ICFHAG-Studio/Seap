@@ -5,7 +5,7 @@ description: "Route board work and evidence. Open this skill for lifecycle, sizi
 
 # Route board cards, evidence and bounded rework
 
-Flow v1: before a wait, retry or triage recovery run `python -B -m pipeline.next_step` from the trusted toolkit as described in [lifecycle](references/lifecycle.md). Do not end a run with `kanban_block` / `needs_input` for a slot, harness, evidence or technical decision. If routing is unavailable keep the hold manually; never blindly requeue.
+Before pausing or retrying a task, run `python -B -m pipeline.next_step` from the trusted toolkit as described in [lifecycle](references/lifecycle.md). Do not use `kanban_block` / `needs_input` for a missing slot, test harness, evidence or technical decision. If routing is unavailable, record the wait and who can unblock it instead of requeuing the task.
 
 Before any board write, check project policy and allowed assignee names. For a machine-checked exact-revision lane read `references/exact-pair.md` and compare its requirements with the installed host. On a mismatch or unknown policy use a manual handoff; do not dispatch or relax a gate.
 
@@ -27,7 +27,7 @@ Read the live card, prerequisites and open siblings. Reuse matching work. Split 
 
 Count all nonterminal work plus the entire proposed batch against the live board limit. Unknown capacity means no insert. Preserve machine tags and use the team's task language for human text. After repeated triage, inspect the latest run and what changed. For an independently executable, authorized remainder, reuse or create one bounded follow-up with evidence, exact revision, missing check and a different recovery step. Keep its original gate and coordinator; never depend on the triage item it must unblock. Do not rewrite the specification just to move a card. Never clone a quota pause, missing decision or outstanding reservation.
 
-Name the next stand owner on the original decision and link it on the receiving card. Verify release, process exit and the recipient's actual run before transfer. If already running, hand off only the outstanding checks; do not redispatch. A queued notification may be stale. Inspect a failed schedule separately from live board state. No recurring checks without an explicit request and stop condition.
+Name the next owner of the build or test slot in the original decision and link it from the receiving card. Before transfer, confirm that the previous owner released the slot, their processes exited and the recipient's run is the intended one. If the recipient is already running, hand off only the outstanding checks. A failed scheduling command or a queued notification does not tell you the current board status; check it directly. Do not run recurring checks without an explicit request and stop condition.
 
 ## Board safeguards
 

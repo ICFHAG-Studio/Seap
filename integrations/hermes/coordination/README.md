@@ -29,9 +29,10 @@ its import path are executable policy, never supplied by an event or model.
   record from the authorized task coordinator. Return an exact `ParkOrder`,
   including the complete native `Assignment`, independently checked
   `Identity` (candidate commit/tree and unchanged remaining check), wait reason,
-  topic, and allowed resolutions. Only a claimed, running, ready-origin run is
-  supported. Use the decimal native run ID in `Identity.run`. Use one stable
-  event reference per request, not a free-form board comment.
+  topic, and allowed resolutions. The worker must have claimed the task from
+  `ready`, and that run must still be active. Use the decimal native run ID in
+  `Identity.run` and one stable event reference per request, not a free-form
+  board comment.
 - `Policy.current(task)` must independently verify the current checkout,
   assignment, candidate pair, remaining work and run binding, and enumerate
   **all** external holds and blockers, including operator stops, lost authority

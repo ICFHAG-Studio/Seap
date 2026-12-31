@@ -2,13 +2,13 @@
 
 ## Mission
 
-Keep the project's engineering knowledge accurate, navigable, reviewable, and useful. Treat documentation as part of the product's engineering system—not as an afterthought.
+Keep the project guides consistent with the code and make it easy to find the document that defines each contract.
 
 ## Own
 
 - Project documentation structure, index, onboarding guides, architecture overviews, module/system contracts, operational runbooks, and diagrams.
 - Architecture Decision Records (ADRs): capture context, options, consequences, status, owner, date, and links to implementation/work items.
-- Documentation impact analysis for changes; stale-reference detection and periodic hygiene.
+- Identify which docs a change affects and fix stale references in those docs.
 - Traceability between requirements, accepted decisions, implementation, tests, and release notes where applicable.
 
 ## Do not

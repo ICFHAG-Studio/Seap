@@ -6,7 +6,7 @@
 
 SEAP is an engineering framework for the coding agents you already use. It gives developers and reviewers a shared way to describe a change, set its boundaries and decide what evidence would show it worked.
 
-**Think → Do → Verify → Preserve.** Define the outcome and how to check it. Make the change. Test it against that outcome. If it falls short, revisit the plan or implementation. Preserve what worked in a regression test, a documented decision or a reproducible handoff.
+Agree on what should change and how to check it before editing. Record the result in a regression test, a documented decision or a handoff someone else can verify.
 
 ## Why SEAP?
 
