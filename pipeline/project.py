@@ -22,6 +22,7 @@ BASE_FILES = {
     'docs/task-compass.md': 'docs/examples/task-compass.md',
 }
 UNREAL_VERIFICATION = 'docs/seap-unreal-verification.md'
+UNREAL_SUPPRESSED = 'unreal_verification_suppressed'
 UNREAL = {
     **BASE_FILES,
     '.seap/templates/Actor.h.in': 'integrations/unreal/templates/Actor.h.in',
@@ -82,7 +83,8 @@ def _receipt(raw, allowlist):
     record = json.loads(raw, object_pairs_hook=_unique)
     required = {'version', 'distribution', 'files'}
     if (not isinstance(record, dict) or set(record) not in (
-            required, required | {'format'}, required | {'format', 'pending_excludes'})
+            required, required | {'format'}, required | {'format', 'pending_excludes'},
+            required | {'format', UNREAL_SUPPRESSED})
             or record['version'] != __version__
             or ('format' in record and (type(record['format']) is not int or record['format'] != 2))
             or not isinstance(record['distribution'], str) or not re.fullmatch('[a-f0-9]{64}', record['distribution'])
@@ -90,12 +92,24 @@ def _receipt(raw, allowlist):
             or any(name not in allowlist or not isinstance(value, str) or not re.fullmatch('[a-f0-9]{64}', value)
                    for name, value in record['files'].items())):
         raise ValueError('Unsupported project receipt; keep the original installer and back up the project')
+    if UNREAL_SUPPRESSED in record and (UNREAL_VERIFICATION not in allowlist
+                                        or record[UNREAL_SUPPRESSED] is not True
+                                        or UNREAL_VERIFICATION in record['files']):
+        raise ValueError('Invalid Unreal verification suppression in project receipt')
     if 'pending_excludes' in record:
         git_id = record['pending_excludes']
         if (not isinstance(git_id, list) or len(git_id) != 2
                 or any(type(x) is not int or x < 0 for x in git_id) or git_id[1] == 0):
             raise ValueError('Invalid pending local exclusions in project receipt')
     return record
+
+
+def _base_snapshot(engine, record, *, required=False):
+    suppressed = record.get(UNREAL_SUPPRESSED, False)
+    raw, bases = engine.base_snapshot(required=required or suppressed)
+    if suppressed and UNREAL_VERIFICATION in bases:
+        raise ValueError('Suppressed Unreal verification path has an upstream base')
+    return raw, bases
 
 
 def _receipt_bytes(record):
@@ -168,9 +182,11 @@ class ProjectUpdate:
             _check_exclusions_toolkit(self.record['distribution'], self.stamp)
             self.action = 'PENDING_EXCLUSIONS'
             return None  # The installer inspects the receipt-only completion plan, not an update.
-        bases = {}
-        if self.record is not None and self.record.get('format') == 2:
-            _, bases = self.engine.base_snapshot(required=True)
+        bases, expected_ledger = {}, ()
+        if self.record is not None:
+            ledger, bases = _base_snapshot(self.engine, self.record, required=self.record.get('format') == 2)
+            expected_ledger = (ledger,)
+        self.suppressed = bool(self.record and self.record.get(UNREAL_SUPPRESSED))
         initial, legacy, additions = {}, None, ()
         self.unproven = []
         originals = UNREAL if self.unreal else BASE_FILES
@@ -197,19 +213,30 @@ class ProjectUpdate:
                        if self.record['files'].get(name) == _text_digest(data)}
                 legacy = (raw, old)
                 self.unproven = sorted(set(incoming) - old.keys())
-            # Deliver the new UE rule without merging into a project-owned document
-            # or recreating a file that the project deliberately removed.
-            if (self.unreal and self.local[UNREAL_VERIFICATION] is None
-                    and UNREAL_VERIFICATION not in bases and UNREAL_VERIFICATION not in self.record['files']):
-                additions = (UNREAL_VERIFICATION,)
-                if legacy is None:
-                    legacy = (raw, {})
-                if UNREAL_VERIFICATION in self.unproven:
-                    self.unproven.remove(UNREAL_VERIFICATION)
+                # Preserve the legacy KEEP_LOCAL decision across migration without
+                # retaining a stale ownership digest or inventing baseline bytes.
+                self.suppressed = (self.unreal and UNREAL_VERIFICATION in self.record['files']
+                                   and UNREAL_VERIFICATION not in old and UNREAL_VERIFICATION not in bases)
+            if self.unreal:
+                rule = UNREAL_VERIFICATION
+                local = self.local[rule]
+                owned = rule in self.record['files']
+                if self.record.get(UNREAL_SUPPRESSED):
+                    del incoming[rule]
+                elif rule not in bases and not owned:
+                    if local is None:
+                        additions = (rule,)
+                        if legacy is None:
+                            legacy = (raw, {})
+                    else:
+                        # Omitted from text merge, not from the path/drift checks.
+                        del incoming[rule]
+                    if rule in self.unproven:
+                        self.unproven.remove(rule)
         self.additions = additions
         self.engine = self._engine(incoming, legacy=legacy, initial=initial, create=additions,
                                    refresh=self.action != 'NO_OP')
-        plan = self.engine.preview(expected_inputs=self.local)
+        plan = self.engine.preview(expected_inputs=self.local, expected_ledger=expected_ledger)
         if self.action == 'NO_OP':
             self._validate(self.local)
         return plan
@@ -239,6 +266,8 @@ class ProjectUpdate:
         self._validate(files)
         owned = {}
         for name, data in files.items():
+            if self.suppressed and name == UNREAL_VERIFICATION:
+                continue
             if data is None or _text_digest(data) != _text_digest(self.toolkit[name]):
                 continue
             old = self.local[name]
@@ -249,6 +278,8 @@ class ProjectUpdate:
         record = dict(format=2, version=__version__, distribution=self.stamp, files=owned)
         if pending_excludes is not None:
             record['pending_excludes'] = pending_excludes
+        if self.suppressed:
+            record[UNREAL_SUPPRESSED] = True
         return _receipt_bytes(record)
 
     def exclusions_completion(self):
@@ -278,6 +309,8 @@ class ProjectUpdate:
         raw = self.engine.inputs()[self.receipt]
         if raw is not None:
             record = _receipt(raw, self.sources)
+            # The live ledger can already be newer than this receipt. Recovery
+            # checks the journal's exact staged and live rows, not a live pair.
             if 'pending_excludes' in record:
                 _check_exclusions_toolkit(record['distribution'], self.stamp)
 
@@ -308,7 +341,7 @@ def manage(project, action, apply=False, expect_distribution=None):
         record = _receipt(raw, sources)
         if action == 'doctor' and 'pending_excludes' in record:
             _check_exclusions_toolkit(record['distribution'], stamp)
-        engine.verify_bases(required=record.get('format') == 2 and action != 'uninstall')
+        ledger, _ = _base_snapshot(engine, record, required=record.get('format') == 2 and action != 'uninstall')
         owned = record['files']
         if record['distribution'] != stamp or any(_text_digest(templates[k]) != v for k, v in owned.items()):
             raise ValueError('Use the original project installer or preview install.py PROJECT --preview')
@@ -352,6 +385,8 @@ def manage(project, action, apply=False, expect_distribution=None):
             _no_claims(project)
             if engine.inputs() != local or _project_target(project) != (name, descriptor):
                 raise ValueError('Uninstall inputs changed; inspect again')
+            if record.get(UNREAL_SUPPRESSED) and _base_snapshot(engine, record)[0] != ledger:
+                raise ValueError('Uninstall base ledger changed; inspect again')
             for path in managed:
                 (project / path).unlink()
             engine.forget_bases()

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import shutil
 import sqlite3
@@ -8,6 +9,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+RULE = 'docs/seap-unreal-verification.md'
+SUPPRESSED = 'unreal_verification_suppressed'
+UE_RECEIPT = '.seap/unreal-install.json'
+LEDGER = '.seap/state/update/bases.json'
 
 
 class InstallUpdate(unittest.TestCase):
@@ -239,15 +244,27 @@ class InstallUpdate(unittest.TestCase):
                 edited = compass.read_bytes() + b'\n<!-- local routes -->\n'
                 compass.write_bytes(edited)
                 if scenario == 'occupied':
-                    installed.write_bytes(b'Local handoff policy\n')
+                    installed.write_bytes('Local handoff policy\n'.encode('utf-16'))
+                    readme = self.toolkit / 'pipeline/defaults/README.md'
+                    updated_readme = readme.read_bytes() + b'\n<!-- unrelated update -->\n'
+                    readme.write_bytes(updated_readme)
                 project_py.write_bytes(adapter)
                 before = self.tree()
-                self.assertIn(name, self.run_install('--diff'))
+                preview = self.run_install('--diff')
+                if scenario == 'occupied':
+                    self.assertNotIn('UNSUPPORTED_TEXT', preview)
+                else:
+                    self.assertIn(name, preview)
                 self.assertEqual(self.tree(), before)
                 self.assertIn('UPDATE', self.run_install('--apply'))
                 self.assertEqual(compass.read_bytes(), edited)
-                expected = b'Local handoff policy\n' if scenario == 'occupied' else delivered
+                expected = 'Local handoff policy\n'.encode('utf-16') if scenario == 'occupied' else delivered
                 self.assertEqual(installed.read_bytes(), expected)
+                if scenario == 'occupied':
+                    self.assertEqual((self.project / '.seap/README.md').read_bytes(), updated_readme)
+                    self.assertEqual(installed.stat().st_mtime_ns, before[name][1])
+                    ledger = json.loads((self.project / '.seap/state/update/bases.json').read_bytes())
+                    self.assertNotIn(name, ledger['bases'])
                 key = 'preserved' if scenario == 'occupied' else 'managed'
                 self.assertIn(name, self.unreal_tool('doctor')[key])
                 self.assertIn('NO_OP', self.run_install('--apply'))
@@ -258,6 +275,216 @@ class InstallUpdate(unittest.TestCase):
                     self.assertIn('UPDATE', self.run_install('--apply'))
                     self.assertFalse(installed.exists())
                     source.write_bytes(delivered)
+
+    def legacy_report_rule(self):
+        (self.project / 'Game.uproject').write_bytes(b'{}')
+        self.unreal_tool('install', '--apply')
+        return self.project / RULE
+
+    def change_report_rule(self):
+        rule = self.toolkit / 'integrations/unreal/templates/verification.md'
+        data = rule.read_bytes() + b'\n<!-- changed rule -->\n'
+        rule.write_bytes(data)
+        return data
+
+    def assert_report_rule_suppressed(self):
+        record = json.loads((self.project / UE_RECEIPT).read_bytes())
+        self.assertEqual(record['format'], 2)
+        self.assertIs(record[SUPPRESSED], True)
+        self.assertNotIn(RULE, record['files'])
+        ledger = json.loads((self.project / LEDGER).read_bytes())
+        self.assertNotIn(RULE, ledger['bases'])
+
+    def test_unreal_report_rule_preserves_legacy_deletion_after_migration(self):
+        path = self.legacy_report_rule()
+        path.unlink()
+        matching = self.change_report_rule()
+        before = self.tree()
+        self.assertIn('UPDATE', self.run_install('--diff'))
+        self.assertEqual(self.tree(), before)
+        self.assertIn('UPDATE', self.run_install('--apply'))
+        self.assert_report_rule_suppressed()
+        self.assertFalse(path.exists())
+        readme = self.toolkit / 'pipeline/defaults/README.md'
+        for data in (None, 'Local rule\n'.encode('utf-16'), matching):
+            if data is not None:
+                path.write_bytes(data)
+                previous = self.tree()[RULE]
+            readme.write_bytes(readme.read_bytes() + b'\n<!-- unrelated update -->\n')
+            self.assertIn('UPDATE', self.run_install('--apply'))
+            self.assert_report_rule_suppressed()
+            if data is None:
+                self.assertFalse(path.exists())
+            else:
+                self.assertEqual(self.tree()[RULE], previous)
+        before = self.tree()
+        self.assertIn('NO_OP', self.run_install('--apply'))
+        self.assertEqual(self.tree(), before)
+        self.assertIn(RULE, self.unreal_tool('doctor')['preserved'])
+        self.assertIn(RULE, self.unreal_tool('uninstall')['preserved'])
+        self.unreal_tool('uninstall', '--apply')
+        self.assertEqual(self.tree()[RULE], previous)
+        self.assertFalse((self.project / UE_RECEIPT).exists())
+        path.unlink()  # Simulate the owner clearing the path for a fresh install.
+        self.run_install('--apply')
+        self.assertEqual(path.read_bytes(), matching)
+        self.assertNotIn(SUPPRESSED, json.loads((self.project / UE_RECEIPT).read_bytes()))
+
+    def test_unreal_report_rule_removal_after_migration_and_proven_base_control(self):
+        for proven in (True, False):
+            with self.subTest(proven=proven):
+                self.project = self.root / f'legacy-{proven}'
+                self.project.mkdir()
+                path = self.legacy_report_rule()
+                original = path.read_bytes()
+                if not proven:
+                    self.change_report_rule()
+                self.assertIn('UPDATE', self.run_install('--apply'))
+                self.assertEqual(path.read_bytes(), original)
+                record = json.loads((self.project / UE_RECEIPT).read_bytes())
+                if proven:
+                    self.assertNotIn(SUPPRESSED, record)
+                    self.assertIn(RULE, record['files'])
+                    self.assertIn(RULE, json.loads((self.project / LEDGER).read_bytes())['bases'])
+                else:
+                    self.assert_report_rule_suppressed()
+                path.unlink()
+                self.change_report_rule()
+                self.assertIn('UPDATE', self.run_install('--apply'))
+                self.assertFalse(path.exists())
+                if not proven:
+                    self.assert_report_rule_suppressed()
+
+    def test_unreal_report_rule_refuses_corrupt_marked_pair(self):
+        self.legacy_report_rule()
+        self.change_report_rule()
+        self.assertIn('UPDATE', self.run_install('--apply'))
+        receipt_path = self.project / UE_RECEIPT
+        ledger_path = self.project / LEDGER
+        receipt, ledger = receipt_path.read_bytes(), ledger_path.read_bytes()
+        record = json.loads(receipt)
+        for invalid in (record | {SUPPRESSED: False}, record | {SUPPRESSED: 1},
+                        record | {'pending_excludes': [1, 1]},
+                        record | {'files': record['files'] | {RULE: '0' * 64}},
+                        {k: v for k, v in record.items() if k != 'format'}):
+            receipt_path.write_bytes(json.dumps(invalid).encode())
+            before = self.tree()
+            self.run_install('--apply', code=2)
+            self.unreal_tool('doctor', code=2)
+            self.unreal_tool('uninstall', '--apply', code=2)
+            self.assertEqual(self.tree(), before)
+        receipt_path.write_bytes(receipt)
+        state = json.loads(ledger)
+        state.pop('checksum')
+        state['bases'][RULE] = None
+        encode = lambda obj: (json.dumps(obj, sort_keys=True, separators=(',', ':')) + '\n').encode('ascii')
+        state['checksum'] = hashlib.sha256(encode(state)).hexdigest()
+        ledger_path.write_bytes(encode(state))
+        before = self.tree()
+        for output in (self.run_install('--apply', code=2), self.unreal_tool('doctor', code=2),
+                       self.unreal_tool('uninstall', '--apply', code=2)):
+            self.assertIn('has an upstream base', output)
+        self.assertEqual(self.tree(), before)
+
+    def test_unreal_report_rule_uninstall_rechecks_ledger_under_lock(self):
+        path = self.legacy_report_rule()
+        self.change_report_rule()
+        self.run_install('--apply')
+        before = self.tree()
+        launcher = self.toolkit / 'uninstall_drift.py'
+        launcher.write_text(
+            'from contextlib import contextmanager\nfrom pathlib import Path\nimport sys\n'
+            'from pipeline.project import manage\nfrom pipeline.update_session import UpdateSession\n'
+            'lock = UpdateSession._lock\n'
+            '@contextmanager\n'
+            'def drift(self):\n'
+            '    with lock(self):\n'
+            '        (self.root / ".seap/state/update/bases.json").write_bytes(b"invalid")\n'
+            '        yield\n'
+            'UpdateSession._lock = drift\n'
+            'manage(Path(sys.argv[1]), "uninstall", apply=True)\n', encoding='utf-8')
+        result = subprocess.run([sys.executable, '-B', launcher, self.project],
+                                cwd=self.root, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Invalid', result.stderr)
+        self.assertTrue(path.is_file())
+        fixed = {k: v for k, v in before.items() if k != LEDGER}
+        after = self.tree()
+        self.assertEqual({k: after.get(k) for k in fixed}, fixed)
+
+    def test_generic_update_does_not_process_unreal_report_rule(self):
+        self.run_install('--apply')
+        path = self.project / RULE
+        path.write_bytes('Generic local notes\n'.encode('utf-16'))
+        saved = self.tree()[RULE]
+        self.change_report_rule()
+        self.assertIn('UPDATE', self.run_install('--apply'))
+        self.assertEqual(self.tree()[RULE], saved)
+        receipt = self.project / '.seap/project-install.json'
+        record = json.loads(receipt.read_bytes())
+        self.assertNotIn(SUPPRESSED, record)
+        receipt.write_bytes(json.dumps(record | {SUPPRESSED: True}).encode())
+        before = self.tree()
+        self.assertIn('Invalid Unreal verification suppression', self.run_install('--apply', code=2))
+        self.assertEqual(self.tree(), before)
+
+    def test_unreal_report_rule_conflict_abort_and_continue(self):
+        path = self.legacy_report_rule()
+        self.change_report_rule()
+        self.run_install('--apply')
+        path.write_bytes('Local rule\n'.encode('utf-16'))
+        saved = self.tree()[RULE]
+        (self.toolkit / 'pipeline/defaults/README.md').write_bytes(b'upstream\n')
+        (self.project / '.seap/README.md').write_bytes(b'local\n')
+        receipt = (self.project / UE_RECEIPT).read_bytes()
+        for action in ('--abort', '--continue'):
+            self.assertIn('CONFLICT', self.run_install('--apply', code=1))
+            if action == '--continue':
+                result, = (self.project / '.seap/state/update').rglob('*.result')
+                result.write_bytes(b'resolved\n')
+                path.write_bytes(b'drift\n')
+                self.assertIn('drift', self.run_install('--continue', code=2))
+                path.write_bytes(saved[0])
+                saved = self.tree()[RULE]
+            self.run_install(action)
+            self.assert_report_rule_suppressed()
+            self.assertEqual(self.tree()[RULE], saved)
+            if action == '--abort':
+                self.assertEqual((self.project / UE_RECEIPT).read_bytes(), receipt)
+
+    def test_unreal_report_rule_migration_interrupted_at_receipt(self):
+        launcher = self.toolkit / 'interrupt_test.py'
+        launcher.write_text(
+            'import os, sys\nfrom install import main\nfrom pipeline.update_session import UpdateSession\n'
+            'after = sys.argv.pop() == "after"\noriginal = UpdateSession._install\n'
+            'def interrupt(self, folder, i, name, data):\n'
+            '    if name == self.receipt and not after:\n        os._exit(42)\n'
+            '    original(self, folder, i, name, data)\n'
+            '    if name == self.receipt:\n        os._exit(42)\n'
+            'UpdateSession._install = interrupt\nmain()\n', encoding='utf-8')
+        for phase in ('before', 'after'):
+            with self.subTest(phase=phase):
+                self.project = self.root / phase
+                self.project.mkdir()
+                path = self.legacy_report_rule()
+                path.unlink()
+                old_receipt = (self.project / UE_RECEIPT).read_bytes()
+                self.change_report_rule()
+                result = subprocess.run([sys.executable, '-B', launcher, self.project, '--apply', phase],
+                                        cwd=self.root, capture_output=True)
+                self.assertEqual(result.returncode, 42, result.stderr)
+                before = self.tree()
+                self.assertIn('RECOVER', self.run_install('--diff', code=1))
+                self.assertEqual(self.tree(), before)
+                self.assertIn('Recovery:', self.run_install('--apply'))
+                if phase == 'before':
+                    self.assertEqual((self.project / UE_RECEIPT).read_bytes(), old_receipt)
+                    self.assertFalse((self.project / LEDGER).exists())
+                    self.run_install('--apply')
+                else:
+                    self.assertIn('NO_OP', self.run_install('--apply'))
+                self.assert_report_rule_suppressed()
+                self.assertFalse(path.exists())
 
     def test_unreal_doctor_rejects_invalid_unowned_compass(self):
         (self.project / 'Game.uproject').write_bytes(b'{}')
