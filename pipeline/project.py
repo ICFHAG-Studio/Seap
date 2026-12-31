@@ -21,7 +21,12 @@ BASE_FILES = {
     '.seap/.gitignore': 'pipeline/defaults/state.ignore',
     'docs/task-compass.md': 'docs/examples/task-compass.md',
 }
-UNREAL = {**BASE_FILES, '.seap/templates/Actor.h.in': 'integrations/unreal/templates/Actor.h.in'}
+UNREAL_VERIFICATION = 'docs/seap-unreal-verification.md'
+UNREAL = {
+    **BASE_FILES,
+    '.seap/templates/Actor.h.in': 'integrations/unreal/templates/Actor.h.in',
+    UNREAL_VERIFICATION: 'integrations/unreal/templates/verification.md',
+}
 GENERIC_RECEIPT = '.seap/project-install.json'
 UNREAL_RECEIPT = '.seap/unreal-install.json'
 COMPASS = 'docs/task-compass.md'
@@ -163,9 +168,10 @@ class ProjectUpdate:
             _check_exclusions_toolkit(self.record['distribution'], self.stamp)
             self.action = 'PENDING_EXCLUSIONS'
             return None  # The installer inspects the receipt-only completion plan, not an update.
+        bases = {}
         if self.record is not None and self.record.get('format') == 2:
-            self.engine.verify_bases(required=True)
-        initial, legacy = {}, None
+            _, bases = self.engine.base_snapshot(required=True)
+        initial, legacy, additions = {}, None, ()
         self.unproven = []
         originals = UNREAL if self.unreal else BASE_FILES
         if self.record is None:
@@ -191,7 +197,17 @@ class ProjectUpdate:
                        if self.record['files'].get(name) == _text_digest(data)}
                 legacy = (raw, old)
                 self.unproven = sorted(set(incoming) - old.keys())
-        self.engine = self._engine(incoming, legacy=legacy, initial=initial,
+            # Deliver the new UE rule without merging into a project-owned document
+            # or recreating a file that the project deliberately removed.
+            if (self.unreal and self.local[UNREAL_VERIFICATION] is None
+                    and UNREAL_VERIFICATION not in bases and UNREAL_VERIFICATION not in self.record['files']):
+                additions = (UNREAL_VERIFICATION,)
+                if legacy is None:
+                    legacy = (raw, {})
+                if UNREAL_VERIFICATION in self.unproven:
+                    self.unproven.remove(UNREAL_VERIFICATION)
+        self.additions = additions
+        self.engine = self._engine(incoming, legacy=legacy, initial=initial, create=additions,
                                    refresh=self.action != 'NO_OP')
         plan = self.engine.preview(expected_inputs=self.local)
         if self.action == 'NO_OP':
@@ -226,7 +242,7 @@ class ProjectUpdate:
             if data is None or _text_digest(data) != _text_digest(self.toolkit[name]):
                 continue
             old = self.local[name]
-            if (self.record is None and old is None
+            if (name in self.additions or self.record is None and old is None
                     or self.record is not None and old is not None
                     and self.record['files'].get(name) == _text_digest(old)):
                 owned[name] = _text_digest(data)

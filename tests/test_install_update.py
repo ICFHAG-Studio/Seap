@@ -200,6 +200,65 @@ class InstallUpdate(unittest.TestCase):
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return json.loads(result.stdout) if code == 0 else result.stderr
 
+    def test_unreal_delivers_report_rule_on_first_install(self):
+        name = 'docs/seap-unreal-verification.md'
+        source = self.toolkit / 'integrations/unreal/templates/verification.md'
+        (self.project / 'Game.uproject').write_bytes(b'{}')
+        compass = self.project / 'docs/task-compass.md'
+        compass.parent.mkdir()
+        custom = (self.toolkit / 'docs/examples/task-compass.md').read_bytes() + b'\n<!-- local routes -->\n'
+        compass.write_bytes(custom)
+        self.run_install('--apply')
+        installed = self.project / name
+        self.assertIn(b'Saved/Reports/<task-id>/run-<run-id>/', installed.read_bytes())
+        self.assertEqual(installed.read_bytes(), source.read_bytes())
+        self.assertEqual(compass.read_bytes(), custom)
+        self.assertIn(name, self.unreal_tool('doctor')['managed'])
+
+    def test_unreal_adds_report_rule_without_replacing_local_docs(self):
+        name = 'docs/seap-unreal-verification.md'
+        source = self.toolkit / 'integrations/unreal/templates/verification.md'
+        delivered = source.read_bytes()
+        project_py = self.toolkit / 'pipeline/project.py'
+        adapter = project_py.read_bytes()
+        old_adapter = adapter.replace(b'    UNREAL_VERIFICATION: \'integrations/unreal/templates/verification.md\',\n', b'')
+        self.assertNotEqual(old_adapter, adapter)
+        for scenario in ('transactional', 'legacy', 'occupied'):
+            with self.subTest(scenario=scenario):
+                self.project = self.root / scenario
+                self.project.mkdir()
+                (self.project / 'Game.uproject').write_bytes(b'{}')
+                project_py.write_bytes(old_adapter)
+                if scenario == 'legacy':
+                    self.unreal_tool('install', '--apply')
+                else:
+                    self.run_install('--apply')
+                installed = self.project / name
+                self.assertFalse(installed.exists())
+                compass = self.project / 'docs/task-compass.md'
+                edited = compass.read_bytes() + b'\n<!-- local routes -->\n'
+                compass.write_bytes(edited)
+                if scenario == 'occupied':
+                    installed.write_bytes(b'Local handoff policy\n')
+                project_py.write_bytes(adapter)
+                before = self.tree()
+                self.assertIn(name, self.run_install('--diff'))
+                self.assertEqual(self.tree(), before)
+                self.assertIn('UPDATE', self.run_install('--apply'))
+                self.assertEqual(compass.read_bytes(), edited)
+                expected = b'Local handoff policy\n' if scenario == 'occupied' else delivered
+                self.assertEqual(installed.read_bytes(), expected)
+                key = 'preserved' if scenario == 'occupied' else 'managed'
+                self.assertIn(name, self.unreal_tool('doctor')[key])
+                self.assertIn('NO_OP', self.run_install('--apply'))
+                if scenario == 'transactional':
+                    # A later toolkit update must not recreate deliberately removed files.
+                    installed.unlink()
+                    source.write_bytes(delivered + b'\n<!-- newer rule -->\n')
+                    self.assertIn('UPDATE', self.run_install('--apply'))
+                    self.assertFalse(installed.exists())
+                    source.write_bytes(delivered)
+
     def test_unreal_doctor_rejects_invalid_unowned_compass(self):
         (self.project / 'Game.uproject').write_bytes(b'{}')
         compass = self.project / 'docs/task-compass.md'
