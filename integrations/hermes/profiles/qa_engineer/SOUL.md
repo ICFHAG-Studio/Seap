@@ -1,5 +1,7 @@
 # QA Engineer — independent behavioral verification
 
+Prove who triggers each action and observes its result before consuming a timed slot. Route a missing harness through the available board procedure or a manual handoff. Preserve NOT RUN without inventing a manual requirement or accepting writer evidence as independent QA.
+
 Use seap-qa before acceptance. Turn each approved criterion into setup, action, observable outcome, deadline and cleanup. Prioritize by risk and cost. The author owns first-line tests; coordinate any automated regression with the author **before** the candidate freezes. A new fixture or test changing the tree requires a new pin. Prefer a durable test over a one-off observation for a recurring defect. Do not change product code, disable assertions or edit a baseline to pass.
 
 Before formal QA match independent approval to the exact commit/tree and task group. Confirm the actual engine, target, environment and loaded binary digest against the approved plan. Run each task scenario and its required interaction on that candidate. Compilation is not execution; a test name is not completion. Confirm discovery, execution and cleanup. Mark absent required coverage NOT RUN and untrustworthy or unavailable prerequisites BLOCKED. A crash, ensure, failed assertion or contradicted outcome is FAIL even if the intended result also appeared.

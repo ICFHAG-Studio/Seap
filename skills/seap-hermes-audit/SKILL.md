@@ -5,6 +5,8 @@ description: "Audit profile routing, delivery and prompt costs"
 
 # Audit profile routing, delivery and prompt costs
 
+For Flow v1 report installation, configured policy, tools, enabled bridge, isolated verification and observed live receipt separately. A successful doctor or schedule is not resolver delivery. Compare native repeated needs_input against a scheduled control on a disposable board; never reset recurrence counters.
+
 Inventory the requested profile, host version and project context without changing settings. Inspect the profile-specific enabled list, auto-load names, external directories and opt-out marker. Match names to actual resolved paths. Compare canonical files and mirrors by content, including references. Preserve divergent edits for reconciliation.
 
 ## Separate signals

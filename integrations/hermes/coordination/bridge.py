@@ -195,10 +195,10 @@ class HermesHost:
                 raise Refused('resource waits require a configured registry and infrastructure route')
             self._binding(order, wait)
 
-    def park(self, reference: str) -> ParkResult:
+    def park(self, reference: str, *, expected_order: ParkOrder | None = None) -> ParkResult:
         """Consume one authenticated park order. Never replay an uncertain native park."""
         order = self.policy.park_order(reference) if _text(reference) else None
-        if not isinstance(order, ParkOrder):
+        if not isinstance(order, ParkOrder) or (expected_order is not None and expected_order != order):
             return ParkResult('DENIED')
         self._validate_order(order)
         ident = order.identity

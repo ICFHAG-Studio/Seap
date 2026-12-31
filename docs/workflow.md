@@ -137,6 +137,46 @@ Both claim modes are cooperative reservations, not permission or enforcement aga
 
 For a new writing card, `workspace ordinary` recommends an isolated worktree, never the shared checkout. `workspace assigned` returns WAIT: the disk probe cannot attest to ownership. Before reusing a tree verify the live chain, previous writer's release, assigned branch and exact commit/tree separately. Read-only inspections need no extra tree. These decisions are advisory: `workspace` does not allocate, archive or remove worktrees. Count linked trees, check the actual destination with `--volume PATH`, estimate LFS, binaries, intermediates and cache, include concurrent reservations and recheck before allocation. An unknown estimate for writing means wait. Preserve unmerged work and name one [Landing](#landing) owner.
 
+## Flow v1: decide before a wait or retry
+
+Keep one private JSON observation per run, oldest to newest. For example, save as `current.json`:
+
+```json
+{
+  "identity": {
+    "project": "app",
+    "board": "team",
+    "task": "job",
+    "run": "7",
+    "workspace": "checkout",
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "remaining_check": "cancel"
+  },
+  "criteria": { "build": "PASS", "cancel": "NOT RUN" },
+  "cause": "resource",
+  "condition": "slot released",
+  "method": "desktop",
+  "mode": "AGENT_DRIVEN",
+  "missing": [],
+  "evidence": "report-7"
+}
+```
+
+```sh
+python -B -m pipeline.next_step current.json --hermes worker
+```
+
+On subsequent runs supply `--history first.json second.json` with all preceding observations. Verify the chain, completeness, actual candidate, claim, method, release and decision records independently. Use stable criterion IDs, non-sensitive locators and real observations. Preserve FAIL, BLOCKED and NOT RUN. Changed pair means revalidate all criteria, not reuse prior PASS. A changed scope needs a new approved baseline. Missing history is not clearance to retry. Never count a process start as progress.
+
+- Use `work`, `defect` or `evidence` for execution, correction or verification. HANDOFF is not a verdict. Complete independent authorized checks first.
+- Use `resource`, `quota`, `dependency`, `design`, `fixture` or `environment` for technical waits. Verify an actual parent edge; never invent a dependency. Use `authority` only for a human decision, `unknown` for coordinator escalation. Repeated unchanged waits require a new strategy; do not ask the same human twice.
+- In the evidence planner use method `AUTOMATED` for unattended checks. `AGENT_DRIVEN` requires declared and confirmed `input-probed` and `target-confirmed`; `ASSISTED` also requires `operator-ready` and `channel-confirmed`; `MANUAL_ONLY` additionally requires `manual-necessity-reviewed`. `UNAVAILABLE` cannot pass. Legacy method names retain their original semantics. These are prerequisite assertions, not proof of execution.
+- The command only previews. `worker` proposes a deadline-free schedule for an authorized ready-origin worker on its own run after resolver handoff. Recheck host policy, task and run before using the tool and read back the event. For goal mode, review runs or unknown support use `unsupported` and keep a manual hold. Do not substitute a repeated input block. Scheduling does not notify or resume anyone.
+- `managed` requires an enrolled controller. For an immutable authenticated order with the exact criterion as topic use `integrations.hermes.coordination.routing.park_checkpoint(host, reference, event, history)`; only this explicit call can park and deliver. Keep the existing bridge answer, receipt and exit checks for wake. Do not release managed waits manually. Never mix paths.
+
+The CLI and delivered role instructions do not intercept direct host calls. Verify worker usage and receipt separately from file delivery; no background polling is installed.
+
 ## Stage the coordination rollout
 
 These interfaces can be exercised locally; their presence does not establish live host support. Keep the existing manual workflow unless the project owner approves the next stage and its recovery path.

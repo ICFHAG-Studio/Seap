@@ -5,6 +5,8 @@ description: "Choose a workspace and reserve change surfaces; Worktree preservat
 
 # Choose a workspace and reserve change surfaces
 
+Keep standard Landing with one owner through preview, apply and readback. Do not repeat approval for an unchanged authorized operation. A new check requires a contract obligation or observed risk affecting the decision. Refusal or a changed request still stops application.
+
 Inspect registered worktrees, actual root, branch, live owners and the latest candidate first. Give each independent board writer its own worktree; read-only work needs no new tree. Reuse the same chain's assigned tree on correction only when the writer is inactive and the revision matches. Scratch is for probes, never durable edits. Do not touch unrelated changes in the primary checkout. It is not a writing workspace.
 
 Before claims or group formation, check `.seap/seap.toml` and `.seap/features.toml` against project-approved settings in every participating Git root, including the candidate root. Git does not carry ignored, untracked files into linked worktrees; `init` defaults are not policy. With approval and writers paused, create only missing TOML files without overwriting anything. Never copy receipts or state. Stop on drift and use the preflight in `docs/workflow.md` in the trusted SEAP checkout.

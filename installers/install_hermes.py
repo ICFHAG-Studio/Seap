@@ -26,7 +26,12 @@ def main():
     cli.add_argument('--force', action='store_true', help='Back up and replace prompt and skill files, never existing host settings')
     args = cli.parse_args()
     try:
-        print(json.dumps(manage(**vars(args)), indent=2))
+        result = manage(**vars(args))
+        if args.action == 'doctor':
+            result['flow_v1'] = dict(delivery='INSPECTED', policy='NOT_CHECKED',
+                                     worker_tools='NOT_CHECKED', bridge='NOT_CHECKED',
+                                     isolated_verification='NOT_CHECKED', live_receipt='NOT_CHECKED')
+        print(json.dumps(result, indent=2))
     except (OSError, KeyError, TypeError, ValueError) as exc:
         cli.error(str(exc))
 

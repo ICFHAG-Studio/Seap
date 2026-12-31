@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Flow v1 routes candidate-bound checkpoints to technical owners and supports authenticated Hermes parking without repeated input blocks. Interactive planner methods require explicit capability observations. Profile delivery is separate from live activation.
+
 ### Added
 
 - `pipeline.coordination` provides preview-first commands to record waits, route them to owners, and reconcile delivery and resume receipts. Live delivery and resume require an explicitly selected, independently verified host adapter. See [coordination rollout](docs/workflow.md#stage-the-coordination-rollout).

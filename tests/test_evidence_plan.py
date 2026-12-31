@@ -20,6 +20,24 @@ def request():
 
 
 class EvidencePlan(unittest.TestCase):
+    def test_interactive_readiness_requires_declared_and_observed_conditions(self):
+        data = request()
+        task = data['tasks']['import']
+        methods = data['available']['roles']['qa_engineer']['methods']
+        for method, required in [('AGENT_DRIVEN', ['input-probed', 'target-confirmed']),
+                                 ('ASSISTED', ['operator-ready', 'channel-confirmed']),
+                                 ('MANUAL_ONLY', ['manual-necessity-reviewed'])]:
+            task['method'] = method
+            methods.append(method)
+            self.assertNotEqual(evidence_plan.plan_verification(data)['status'], 'READY')
+            task['conditions'].extend(required)
+            self.assertNotEqual(evidence_plan.plan_verification(data)['status'], 'READY')
+            data['available']['conditions'].update(dict.fromkeys(required, True))
+            self.assertEqual(evidence_plan.plan_verification(data)['status'], 'READY')
+        task['method'] = 'UNAVAILABLE'
+        methods.append('UNAVAILABLE')
+        self.assertNotEqual(evidence_plan.plan_verification(data)['status'], 'READY')
+
     def test_pass_and_missing_interaction(self):
         data = request()
         original = deepcopy(data)

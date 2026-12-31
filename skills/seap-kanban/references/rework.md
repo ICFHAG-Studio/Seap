@@ -1,5 +1,7 @@
 # Preserve one verification chain
 
+Use the Flow v1 history for the same criterion and cause. Neither a later run nor progress elsewhere fixes an unchanged obstacle. Escalate an unchanged retry to the coordinator for a different method or a bounded ruling; preserve earlier decisions and never reset host counters.
+
 Inspect the latest review and QA findings, live graph, writer workspace and downstream holds. Match existing correction work by candidate, defect and required outcome. A stale comment or a completed writer card does not mean that the writer has resumed.
 
 1. For missing evidence, request the exact missing run on the unchanged pair. For a reachable defect supply the smallest failing sequence, owner, expected result and allowed correction. For unavailable infrastructure identify the prerequisite instead of creating a speculative fix.

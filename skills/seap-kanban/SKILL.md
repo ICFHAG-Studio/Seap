@@ -5,6 +5,8 @@ description: "Route board work and evidence. Open this skill for lifecycle, sizi
 
 # Route board cards, evidence and bounded rework
 
+Flow v1: before a wait, retry or triage recovery run `python -B -m pipeline.next_step` from the trusted toolkit as described in [lifecycle](references/lifecycle.md). Do not end a run with `kanban_block` / `needs_input` for a slot, harness, evidence or technical decision. If routing is unavailable keep the hold manually; never blindly requeue.
+
 Before any board write, check project policy and allowed assignee names. For a machine-checked exact-revision lane read `references/exact-pair.md` and compare its requirements with the installed host. On a mismatch or unknown policy use a manual handoff; do not dispatch or relax a gate.
 
 Open [lifecycle](references/lifecycle.md) before a transition, [sizing](references/sizing.md) before creating work or escalating, and [rework](references/rework.md) on rejection or interrupted recovery. These procedures are available from this skill alone. Use `docs/workflow.md` in the trusted SEAP checkout for supported commands; do not guess syntax or assume platform support. Use a manual ledger if the route, tool, policy or authority is missing. Manual evidence never releases a machine gate.

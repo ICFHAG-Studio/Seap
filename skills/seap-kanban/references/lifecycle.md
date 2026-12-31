@@ -1,5 +1,11 @@
 # Lifecycle, clarification and scheduled waits
 
+## Flow v1 checkpoint
+
+Save one ordered JSON checkpoint per run in the approved private evidence directory, using the example in `docs/workflow.md` in the trusted toolkit. Keep a stable criterion ID and condition, evidence locator, current pair and all verdicts. Before waiting or retrying run `python -B -m pipeline.next_step current.json --history prior.json --hermes worker` there from the toolkit with absolute evidence paths. Omit history only on the first run. Use `managed` instead for an enrolled bridge; never mix paths. Unknown policy, goal mode, review runs, missing tools or unresolved ownership: use `unsupported` and preserve the hold.
+
+For an authorized ready-origin worker only, confirm resolver delivery and release disposition first, compare live task/run and pair again, then use the returned `kanban_schedule` arguments on the same board with no timer and read back scheduled. This parks; it does not wake. Managed orders go to the authenticated controller. Verify parent edges separately. Never substitute needs_input on refusal. Do not requeue on ESCALATE, REVALIDATE or AWAIT_DECISION: reconcile with the named owner first. A HANDOFF still needs the original gates.
+
 Use `docs/workflow.md` in the trusted checkout for supported operations and the selected host's actual policy for board transitions. If either the operation or authority is missing, retain the hold in a manual ledger and name the next owner. Never invent a command or map an unknown state by similarity.
 
 ## Intake and running work

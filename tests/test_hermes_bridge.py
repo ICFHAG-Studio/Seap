@@ -114,6 +114,28 @@ class HermesBridgeTests(unittest.TestCase):
             "SELECT kind FROM task_events WHERE task_id=? AND kind IN ('scheduled', 'unblocked') ORDER BY id",
             (self.task,))]
 
+    def test_route_after_recurrent_input_preserves_history(self):
+        from integrations.hermes.coordination.routing import park_checkpoint
+        self.order()
+        identity = replace(self.policy.work.identity, commit='a'*40, tree='b'*40)
+        self.policy.work = replace(self.policy.work, identity=identity)
+        self.policy.orders['park-event'] = replace(self.policy.orders['park-event'],
+                                                   identity=identity, topic=identity.remaining_check)
+        self.conn.execute("UPDATE tasks SET block_kind='needs_input', block_recurrences=25 WHERE id=?",
+                          (self.task,))
+        self.conn.commit()
+        self.assertEqual(self.kb._route_block('needs_input', 'different issue', 'ready',
+                                              prev_kind='needs_input', prev_recurrences=25)[0], 'triage')
+        event = dict(identity=asdict(identity), criteria={identity.remaining_check: 'BLOCKED'},
+                     condition='ruling', method='control', evidence='report', mode='AUTOMATED',
+                     missing=[], cause='environment')
+        self.assertEqual(park_checkpoint(self.host, 'park-event', event).status, 'DENIED')
+        event['cause'] = 'design'
+        self.assertEqual(park_checkpoint(self.host, 'park-event', event).status, 'DELIVERED')
+        self.assertEqual(self.transitions(), ['scheduled'])
+        self.assertEqual(tuple(self.conn.execute('SELECT status, block_recurrences FROM tasks WHERE id=?',
+                                                 (self.task,)).fetchone()), ('scheduled', 25))
+
     def test_parked_worker_must_exit_before_release(self):
         self.order()
         run = int(self.policy.work.identity.run)

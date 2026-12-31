@@ -1,5 +1,7 @@
 # Plan around evidence, not file count
 
+Budget the executable remainder, not the whole transcript. Separate independently testable fixture preparation from a missing authorization. Use one checkpoint per run, not one new card per reserved slot.
+
 Read the current request, dependencies, unresolved decisions and latest attempts. Write one observable outcome and a counterexample. Check whether another open item already owns that result, including replacement revisions. Reuse it rather than cloning a blocked task.
 
 ## Estimate before dispatch

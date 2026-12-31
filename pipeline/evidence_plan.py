@@ -136,6 +136,17 @@ def _preflight(work, available, plan):
                 blockers['scope'] = sorted(unmatched)
             if missing := req['capabilities'] - role['capabilities']:
                 blockers['capabilities'] = sorted(missing)
+        # A method name or a visible desktop is not proof that the worker can drive it.
+        if req['method'] in ('AGENT_DRIVEN', 'ASSISTED', 'MANUAL_ONLY'):
+            required = {'input-probed', 'target-confirmed'}
+            if req['method'] != 'AGENT_DRIVEN':
+                required.update({'operator-ready', 'channel-confirmed'})
+            if req['method'] == 'MANUAL_ONLY':
+                required.add('manual-necessity-reviewed')
+            if absent := required - req['conditions']:
+                blockers['undeclared'] = sorted(absent)
+        if req['method'] == 'UNAVAILABLE':
+            blockers['method'] = ['UNAVAILABLE']
         missing_deps = req['depends'] - confirmed
         for key, missing in (('resources', req['resources'] - resources),
                              ('conditions', {cond for cond in req['conditions'] if conditions.get(cond) is not True}),
