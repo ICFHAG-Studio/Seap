@@ -126,6 +126,22 @@ class EvidencePlanCLI(unittest.TestCase):
         return json.loads(self.call('pipeline', '--project', self.project, 'verify', '--plan', self.plan,
                                     '--report', self.report, '--approved-pin', approved, code=code))
 
+    def test_repeat_only_probes_outstanding_check(self):
+        task = self.data['tasks']['import']
+        flags = ['input-probed', 'target-confirmed']
+        task.update(method='AGENT_DRIVEN', checks=['Import', 'Cancel'], conditions=flags)
+        available = self.data['available']
+        available['conditions'].update(dict.fromkeys(flags, True))
+        available['roles'][task['role']]['methods'].append(task['method'])
+        probes = self.preview(code=1)['preflight']['import']['blockers']['probes']
+        available['probes'] = {p['key']: flags for p in probes.values()}
+        self.repeat_request()
+        self.data['repeat']['report']['results']['RoundTrip'] = 'PASS'
+        available['probes'] = {}
+        self.assertEqual(self.preview(code=1)['status'], 'BLOCKED')
+        available['probes'][probes['Cancel']['key']] = flags
+        self.assertEqual(self.preview()['selected_checks'], ['Cancel'])
+
     def test_full_pin_verify_and_evidence_only_repeat(self):
         index = (self.project / '.git/index').read_bytes()
         full, approved = self.repeat_request()

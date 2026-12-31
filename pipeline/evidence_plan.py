@@ -119,7 +119,7 @@ def probe_key(plan, name, check, req):
                          method=req['method'], scope=sorted(req['scope']), resources=sorted(req['resources'])))
 
 
-def _preflight(work, available, plan):
+def _preflight(work, available, plan, *, selected=None):
     roles, resources, conditions, completed = _snapshot(available, work)
     graph = {key: item['depends'] for key, item in work.items()}
     if any(deps - work.keys() for deps in graph.values()):
@@ -157,6 +157,8 @@ def _preflight(work, available, plan):
             if absent := required - req['conditions']:
                 blockers['undeclared'] = sorted(absent)
             for check in plan['tasks'].get(name, [name]):
+                if selected is not None and check not in selected:
+                    continue
                 key = probe_key(plan, name, check, req)
                 missing = required.difference(available.get('probes', {}).get(key, []))
                 if missing:
@@ -287,6 +289,8 @@ def plan_verification(request, *, project=None, harness=None, controller=None):
         if reason:
             result['reason'] = reason
             return result
+        # Narrow probes only after the previous verdict and artifact were verified.
+        result['preflight'] = preflight = _preflight(work, request['available'], plan, selected=set(selected))
     else:
         selected = [name for names in plan['tasks'].values() for name in names] + plan['interactions']
     active = {name for name, names in plan['tasks'].items() if set(names).intersection(selected)}
