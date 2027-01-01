@@ -4,6 +4,9 @@
 
 ### Added
 
+- SEAP Flow Local 0.1.0 adds an opt-in local pilot for trusted teams and a First light icon. Default installations remain in preview.
+
+- [SEAP Flow Local](docs/install/hermes.md#when-you-need-seap-flow-local) coordinates technical waits in Hermes. Autonomous handoffs require execution mode or a verified managed controller. Preview leaves coordination to the team. Automatic binding to the next run (`after_run`) requires the reviewed Hermes 1.1.2 revision. On the reviewed 1.1.1 revision, use a known run ID or coordinate manually.
 - `python -m pipeline.next_step` reads a task's status and earlier attempts, then recommends who should act next. It does not change the board. See [what to do when a task is waiting or needs a retry](docs/workflow.md#what-to-do-when-a-task-is-waiting-or-needs-a-retry).
 - `pipeline.coordination` provides preview-first commands to record waits, route them to owners, and reconcile delivery and resume receipts. Live delivery and resume require an explicitly selected, independently verified host adapter. See [coordination rollout](docs/workflow.md#stage-the-coordination-rollout).
 - `resource-queue` adds opt-in FIFO tickets for shared resources across linked worktrees. Managed claims consume head tickets; release requires a clean audit and a reference to observed process exit. Readiness events do not grant claims or launch work.
@@ -12,6 +15,8 @@
 
 ### Changed
 
+- Coordinators can assign isolated test setup within the approved task. Ask the user only when a decision exceeds that authority or requires explicit approval.
+- Hermes worker previews now check who received a technical request and whether that person can act before suggesting a pause.
 - `python install.py PATH` now handles first install and receipt-driven updates for generic and Unreal projects and eligible native Hermes copy installs. Review with `--preview` or `--diff`. Three-way text updates use a proven local base; conflicts stay in separate result files until resolved. See [updates and recovery](docs/install.md#updates).
 
 ### Removed

@@ -1,13 +1,17 @@
 """Real Hermes tests, opt-in via SEAP_TEST_HERMES_ROOT and SEAP_TEST_SCRATCH.
 
-Put the reviewed v1.1.1 checkout on PYTHONPATH; run Python with -B. All Hermes
-state and board writes below are confined to a new directory under scratch.
+Put the reviewed v1.1.1 or v1.1.2 checkout on PYTHONPATH; run Python with -B.
+Hermes state and board writes below are confined to new directories under scratch.
 """
 from contextlib import closing
 from dataclasses import replace
+from hashlib import sha256
 import importlib
+import inspect
+import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import tempfile
 import unittest
@@ -18,6 +22,32 @@ from integrations.hermes.coordination import native
 
 ROOT = os.environ.get('SEAP_TEST_HERMES_ROOT')
 SCRATCH = os.environ.get('SEAP_TEST_SCRATCH')
+
+
+class SourceSetTests(unittest.TestCase):
+    def test_complete_release_required_and_bound_release_cannot_change(self):
+        first, second = ('first', 'rev-1'), ('second', 'rev-2')
+        names = ('hermes_cli.kanban_db', 'hermes_cli.kanban_db_schedule')
+        sources = {release: {name: f'# {release}: {name}\n'.encode() for name in names}
+                   for release in (first, second)}
+        pins = {release: {name: sha256(body).hexdigest() for name, body in files.items()}
+                for release, files in sources.items()}
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=SCRATCH))).resolve()
+        paths = [native._pin_path(root, name) for name in names]
+        paths[0].parent.mkdir()
+        with patch.object(native, '_RELEASE_PINS', pins):
+            for name, path in zip(names, paths):
+                path.write_bytes(sources[first][name])
+            self.assertEqual(native._check_sources(root), first)
+
+            paths[0].write_bytes(sources[second][names[0]])
+            with self.assertRaisesRegex(native.UnsupportedHost, 'no matching reviewed source set'):
+                native._check_sources(root)
+
+            paths[1].write_bytes(sources[second][names[1]])
+            self.assertEqual(native._check_sources(root), second)
+            with self.assertRaisesRegex(native.UnsupportedHost, 'no matching reviewed source set'):
+                native._check_sources(root, first)
 
 
 @unittest.skipUnless(ROOT, 'opt in with SEAP_TEST_HERMES_ROOT')
@@ -111,8 +141,20 @@ class NativeBoardTests(unittest.TestCase):
         # Publish the test process as the worker through the real dispatcher
         # helper; no dispatcher, model, subprocess or live worker is started.
         dispatch = importlib.import_module('hermes_cli.kanban_db_dispatch')
+        has_log_offset = 'log_offset' in inspect.signature(dispatch._set_worker_pid).parameters
+        spawn_metadata = {'log_offset': 42} if has_log_offset else {}
         dispatch._set_worker_pid(self.host_conn, self.task, os.getpid(), run_id=run_id,
-                                 claim_lock='synthetic-fixture')
+                                 claim_lock='synthetic-fixture', **spawn_metadata)
+        if has_log_offset:
+            [(claimed,)] = self.host_conn.execute(
+                "SELECT payload FROM task_events WHERE kind='claimed' AND run_id=?", (run_id,))
+            route = json.loads(claimed)
+            self.assertEqual(route['assignee'], self.owner)
+            self.assertIsNone(route['model_override'])
+            self.assertIsNone(route['provider_override'])
+            [(spawned,)] = self.host_conn.execute(
+                "SELECT payload FROM task_events WHERE kind='spawned' AND run_id=?", (run_id,))
+            self.assertEqual(json.loads(spawned)['log_offset'], 42)
         recovered = native.NativeBoard(hermes_root=Path(ROOT), board='test-board',
                                        resolve_board=lambda _: self.target)
         result = recovered.reconcile(park, key=key, landing=landing)
@@ -259,14 +301,22 @@ class NativeBoardTests(unittest.TestCase):
                            assignment=replace(self.assignment, owner='test-reviewer'), reason='review wait')
         self.assertEqual(self.shim.observe(self.task).run_id, review.current_run_id)
 
-    def test_code_and_schema_fail_closed(self):
-        fixture_root = self.lab / 'not-the-approved-checkout'
-        fixture_cli = fixture_root / 'hermes_cli'
-        fixture_cli.mkdir(parents=True)
-        (fixture_cli / '__init__.py').write_text('# unsupported fixture', encoding='utf-8')
-        with self.assertRaisesRegex(native.UnsupportedHost, 'unsupported Hermes source'):
+    def test_import_origin_and_dispatch_helper_pin_fail_closed(self):
+        fixture_root = (self.lab / 'other-source-root').resolve()
+        for name in native._RELEASE_PINS[self.shim._release]:
+            source = native._pin_path(Path(ROOT), name)
+            destination = native._pin_path(fixture_root, name)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, destination)
+        with self.assertRaisesRegex(native.UnsupportedHost, 'trusted Python import path'):
             native.NativeBoard(hermes_root=fixture_root, board='test-board', resolve_board=lambda _: self.target)
 
+        guard = native._pin_path(fixture_root, 'hermes_cli.kanban_db_respawn_guard')
+        guard.write_bytes(guard.read_bytes() + b'\n# modified fixture\n')
+        with self.assertRaisesRegex(native.UnsupportedHost, 'unsupported Hermes source: .*respawn_guard'):
+            native.NativeBoard(hermes_root=fixture_root, board='test-board', resolve_board=lambda _: self.target)
+
+    def test_uninitialized_schema_fails_closed(self):
         blank = self.lab / 'uninitialized.db'
         with closing(sqlite3.connect(blank)) as conn:
             conn.execute('PRAGMA user_version = 1')  # Existing SQLite file, not a Hermes board.

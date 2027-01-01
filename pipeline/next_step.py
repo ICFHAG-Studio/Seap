@@ -118,13 +118,17 @@ def main(argv=None):
     parser.add_argument('checkpoint', type=Path)
     parser.add_argument('--history', nargs='+', type=Path, default=[])
     parser.add_argument('--hermes', choices=('worker', 'managed', 'unsupported'))
+    parser.add_argument('--worker-observation', type=Path, help='Reviewed live snapshot for a technical wait')
     args = parser.parse_args(argv)
+    if args.worker_observation and args.hermes != 'worker':
+        parser.error('--worker-observation requires --hermes worker')
     try:
         event = load(args.checkpoint)
         result = decide(event, [load(path) for path in args.history])
         if args.hermes:
             from integrations.hermes.coordination.routing import handoff
-            result['handoff'] = handoff(event, result, args.hermes)
+            observation = load(args.worker_observation) if args.worker_observation else None
+            result['handoff'] = handoff(event, result, args.hermes, observation)
     except (OSError, ValueError, RecursionError) as exc:
         parser.error(str(exc))
     print(json.dumps(result, sort_keys=True))

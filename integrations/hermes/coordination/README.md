@@ -7,11 +7,167 @@ for resource conditions. It does not discover boards, configure profiles, dispat
 workers, poll, call models, or open a chat. The existing manual workflow remains
 in force until an operator approves the integration and its recovery policy.
 
+## Local worker plugin
+
+![SEAP Flow](../seap-flow/icon.png)
+
+The [vector icon](../seap-flow/icon.svg) adapts SEAP’s First light mark. The three stops represent delivery, waiting and resumption. Keep both files with the plugin. Hermes Desktop 1.1.2 uses catalog artwork rather than reading this local PNG for the catalog tile.
+
+For autonomous technical waits, enable SEAP Flow execution or use a verified managed controller. Preview alone leaves delivery, scheduling and resumption to the team. Do not enroll the same task in both. Use a private profile plugin directory, an operator-owned `enrollment.json` beside `plugin.yaml`, and `hermes -p ROLE plugins enable seap-flow --no-allow-tool-override` only after reviewing the board policy and testing a disposable board. Bind `project`, `router`, `hermes`, `database` to approved absolute roots/file, `distribution` to the routing checkout fingerprint, `board` to its slug, `instance` to a non-reusable instance ID, `file_id` to `[st_dev, st_ino]`, `capacity` to a positive value for compatibility with older enrollments (not a queue limit), `roles` to the permitted profiles, `profile` to this profile and `mode` to `preview` initially. Reserve `worker` for a launcher that supplies a transition service. A changed router requires a new reviewed fingerprint. Keep enrollment outside the toolkit.
+
+### Ask a teammate for help
+
+Use `mode: "team_worker"` for the participating profiles on one private board. Give them the same approved `roles` list and `team` object instead of `local`. Set `team.worktrees` to the absolute root of project task checkouts, `team.resolver_root` to the dispatcher scratch root and `team.holds` to an operator file with `board`, `instance` and `holds`. Keep the file outside both roots. Use `evidence_roots` at the top level to restrict file tools for specific evidence tasks. Map each task ID to an existing absolute directory inside its assigned checkout. Normal build logs and system caches do not belong in this map.
+
+After releasing resources, call `seap_flow` with `action=request`, `question`, `condition`, `evidence`, `resources_released=true` and an optional `resolver`. Choose the specialist directly or omit the role for the orchestrator. Do not send a request to yourself. The board records the assignment and schedules the sender together. Confirm the target and schedule event, then exit. The recipient verifies the condition and calls `resolve` with `answer`, `evidence` and `verified=true`. A reply resumes work, not approval. If delivery fails, keep the gate closed and reconcile with the coordinator.
+
+### Enroll a local QA run
+
+`after_run` requires the reviewed Hermes 1.1.2 sources (`d8778557d3`). The reviewed 1.1.1 dispatcher omits the assignee from `claimed`; use an exact `run` if known before registration, otherwise coordinate manually.
+
+**Before enabling execution**, check `hermes -p ROLE config get plugins.isolation` for both QA and the resolver. Both require `plugins.isolation: in_process`: Flow verifies that the tool runs in the worker’s own process. A separate plugin host has a different PID. If either profile requires `host` or the actual process is uncertain, keep manual coordination. Do not relax profile isolation to pass this check. `plugins doctor --ci` checks discovery and registration, not worker identity or readiness to execute.
+
+The profile installer does not copy the plugin. With affected workers stopped, copy the reviewed `integrations/hermes/seap-flow` directory into each participating profile’s `plugins` directory. Back up existing files and keep enrollment private. Start with `mode: "preview"` and run `hermes -p ROLE plugins doctor --ci seap-flow` for both roles. Preview registers no veto.
+
+For local execution use `mode: "local_worker"` **instead of** `worker` in both files. Set `roles` to `qa_engineer` and the resolver, and change only `profile` between copies. Use the same `local` object:
+
+- Bind `task`, `project_id`, `kind`, `branch`, `epic`, `remaining_check` and `condition` to the actual QA assignment and check. Use exactly one selector: `run` for an already known run, or `after_run` for the last closed run of this task before dispatch. The latter selects only the first subsequent run of this task, even if unrelated tasks run in between. A missed attempt consumes the authorization. Never guess a run ID. If history is missing, coordinate manually.
+- Set `assigned` and `candidate` to objects containing absolute `path`, full `commit` and `tree`. Use `evidence_only: true` for a separate candidate. Set `review` to the direct reviewer’s `task`, `run`, `profile`, absolute `plan` path and approved `pin`.
+- If another SEAP version approved the plan, set `local.review.controller` to an object with its absolute `path` and reviewed `distribution` fingerprint. Use a separate source-only snapshot outside the project, router and scratch workspace. Flow checks the fingerprint before and after running the verification CLI in isolation. A mismatch or timeout stops the transition. Do not replace the approved plan pin with the router’s result.
+- Set `resolver` to the independent role and `resolver_root` to the dispatcher’s scratch workspace root. Point `holds` at an operator-maintained JSON file outside the checkouts and scratch, with `board`, `instance`, `task`, the same selector and value (`run` or `after_run`) and a `holds` list. Only an explicitly empty list permits transitions. Keep resources released throughout the handoff.
+
+Validate on a disposable board first. Confirm both workers see `seap_flow`, QA exits with its task scheduled and the independent request queued, and the resolver returns that exact wait to `ready`. This grants the resolver a narrow application-level transition on another card, not general unblock access or additional OS rights. A manual schedule is not a Flow park. Reconcile outstanding waits before restoring the previous files and restarting workers.
+
+On the reviewed Hermes 1.1.2 source set, `after_run` can recognize a retained
+`capability` marker only from the exact prior QA run with a native capability
+block, an explicit native unblock to `ready`, and the next ready-origin QA
+claim. This also requires a recorded launcher and bound worker, a successful
+`worker_result` tied to that worker and claim, and confirmed exit of both local
+processes. An unlaunched claim, missing evidence or an unverifiable process
+is a refusal. Flow does not reset the recurrence counter, unblock a currently
+blocked card, or clear any other hold.
+
+For local QA, a verified technical preview returns `next_action=request`. It does not dispatch. Use `request` to queue the decision and schedule QA together. Exit on confirmed `scheduled`.
+
+On the reviewed Hermes 1.1.2 release, if the same QA worker instead attempts a
+native block (including `needs_input` or an omitted kind), SEAP vetoes the
+block. If the exact claim and assignment are still owned by that interpreter,
+no request was delivered, and the enrolled resource registries prove release,
+SEAP ends that run with a native `scheduled` hold **without a timer**. It
+creates no resolver card or acceptance and is not a Flow park. Report the hold
+to the coordinator and exit only after a confirmed schedule. The coordinator
+must verify worker exit and reconcile the wait before explicitly unblocking;
+`seap_flow resolve` cannot release it. If scheduling is not confirmed, do not
+exit or resume work: reconcile with the coordinator. After delivery this
+fallback does not apply; check the recorded wait instead.
+
+For evidence-only QA set `local.evidence_root` to the existing absolute private directory beneath the assigned checkout in both profiles. Without it the path check covers the whole assigned checkout. The hook checks single absolute destinations for `write_file` and `patch` and rejects bulk patches. This is a working-directory mistake guard, not a sandbox: shell commands, subprocess outputs and other clients still need independent checks.
+
+For the separate case of a retained capability **loop** followed by a manual
+pause, opt in explicitly in both profiles' `local` objects. Use `after_run`
+for the run that entered the manual `scheduled` pause. Set `manual_resume`
+to `{"pause_event":120,"loop_events":[90,108],"recurrences":4}` using the
+actual event IDs and retained counter, not those example numbers. The two
+legacy QA loop attempts must be consecutive for this task, with matching
+successive capability counters and observed `todo` → `promoted` transitions.
+The pause run must be a newer QA claim with a native schedule without a
+deadline, successful worker exit and an explicit native unblock to `ready`
+before the first subsequent claim. Flow checks gateway admission and worker
+history, ignores comments as authority, and does not perform that initial
+unblock. The binding cannot be reused on a later claim or used to clear holds.
+
+Local `ESCALATE` may deliver a repeated technical `fixture` wait only to the
+independent `orchestrator`. Use the prior `after_run` checkpoint and the new
+checkpoint with the same pair, focus criterion, condition, method, mode and
+missing capability. The prior run must have an observed native capability
+resume or explicit reclaim to `ready` of a claim that never launched. A reclaim
+with any launch evidence requires manual reconciliation, even if termination
+was attempted. Unknown causes, defects and decisions
+reserved for a human are not eligible. Keep the prior proof, request and
+schedule event intact through `resolve`.
+
+For `manual_resume`, `local.fixture_replan` is mandatory. Set it to
+`{"method":"<approved new
+method>","history":["<first checkpoint pin>","<second checkpoint pin>"]}`
+and set `local.condition` to the exact new condition. The operator pins the
+unchanged historical JSON objects with `pipeline.flow.pin` (not a verification
+plan pin), in chronological order: the two bound loop runs, optionally
+followed by the pause run's fixture checkpoint. Pass those same checkpoints
+as `history`. The new checkpoint must name the approved method and condition,
+with the same scope, pair and focus. This binding accepts only the verified
+fixture escalation, not an initial preparation request or an authority,
+unknown, or defect route. Flow rechecks the recorded proof through `resolve`.
+If any part is missing or no longer verifiable, keep the hold and reconcile
+manually; do not rewrite the checkpoints or native history to make it pass.
+
+`resolve` refuses a nonzero `consecutive_failures` or nonempty
+`last_failure_error` on the source card, both before recording the answer and
+under the native unblock lock. If diagnostics appear between those steps, the
+recorded answer remains but the card stays parked; reconcile the diagnostics
+before retrying the same answer. Do not clear them to force a release.
+
+### Prepare an empty QA registry
+
+An evidence-only QA linked worktree may have no `.seap/state/claims.db` because
+real claims are taken in the separate candidate checkout. Do not take a dummy
+claim. Before dispatch, the operator can prepare just the empty local schema
+from the approved routing checkout. Use the **assigned QA** commit and tree, not
+the candidate pair unless they actually match:
+
+```sh
+python -B -m integrations.hermes.coordination.prepare_qa_registry --project /absolute/qa-worktree --commit "$QA_COMMIT" --tree "$QA_TREE"
+```
+
+`WOULD_CREATE` is a read-only preview. After reviewing the reported paths,
+repeat the same command with `--apply` to create the empty registry. Keep the
+checkout, Git registration and registries stable throughout: stop writers and
+avoid concurrent publication, backup/restore and Git maintenance. The command
+requires a clean, registered, unlocked linked worktree at the supplied full
+pair, valid project settings with the SEAP workspace provider, and an absent
+or empty, Git-ignored `.seap/state/` directory. It reads the existing
+`seap-resources.db` from that worktree's Git common directory, requires a known
+and intact rollback-mode registry with no active claims, slots or outstanding
+resource tickets, and never writes it. Completed queue history may remain.
+
+**Git LFS support is limited to `prepare_qa_registry`.** This does not change
+Flow, its verification gates, or Landing. Use a Git version with
+`check-attr --source` support and a fully materialized, clean QA worktree. The
+command reads the pinned tree and the unchanged index; for each `filter=lfs`
+path it checks the checkout file's size and SHA-256 against the canonical LFS
+v1 pointer in that tree. Other paths must match their Git blobs, allowing only
+verified Git CRLF-to-LF normalization. Missing or unmaterialized files,
+noncanonical pointers (including pointer extensions), filters other than LFS,
+explicit `-filter` (indistinguishable from `filter=unset` in Git output),
+unsupported conversions, dirty files or index, and unproven state cause
+`BLOCKED`. The command never runs Git LFS or a filter driver, fetches content,
+changes attributes or Git config, or refreshes the index. Keep the worktree
+and attributes stable during the full scan. If the data cannot be verified,
+use the manual handoff below rather than disabling filters or bypassing a gate.
+
+`CREATED` records schema preparation only: no claim, capacity reservation,
+review, profile change or board transition. Flow still performs all of its
+normal checks in both checkouts. An existing local DB (even empty), sidecar,
+link, recovery artifact, unknown schema or unverified path causes `BLOCKED`.
+Publication requires a filesystem supporting an exclusive hard link; the
+staging name is removed so the final DB has one name. After interruption or
+uncertain publication leave any resulting files for operator inspection; do
+not delete, migrate or replace a registry to make the command pass. If this
+preparation cannot be verified, keep the hold and manually hand off the exact
+pair, remaining check, resource state and blocker to the resolver. Do not use
+manual coordination as authorization to release a Flow-managed wait.
+
+**Local pilot.** Use only with cooperative agents on a private development machine. The operator scopes the pilot to a selected task and revision. Local checks catch mistakes, not deliberate edits to the policy or board. A local process check is not a guarantee that all descendants exited. Never use this mode to override a pause, change acceptance criteria or grant OS permissions. Rehearse the full handoff on a disposable board before enrolling a live task.
+
+**Protected deployment.** A trusted launcher must provide the callable `ctx.seap_transition_authority` before registration. The callable takes a `PolicyContext` and returns a `PolicyDecision` as defined in `runtime.py`. No configuration flag or model argument authorizes board writes. Protect the plugin, enrollment and pinned routing installation from worker writes. Use a dedicated worker interpreter per run. The loader verifies the distribution before importing SEAP. Do not enable execution on a shared writable checkout.
+
+Only an executing worker registration installs the pre-tool veto. It does not intercept shell commands or other clients. It uses the normal dispatcher and an independent decision-only scratch card, never a repository assignment. The dispatcher applies its running limit when starting work, not when creating cards. A stopped dispatcher, failed resolver, unsupported workspace, missing tool or changed checkout requires manual reconciliation. A successful worker result alone is not proof of process exit. No recurring jobs. Finish or hand off open waits before disabling with `hermes -p ROLE plugins disable seap-flow`.
+
+Run `python -B -m unittest discover -s tests -p test_hermes_flow.py` with `SEAP_TEST_SCRATCH` set to private scratch and both `SEAP_TEST_HERMES_ROOT` and `PYTHONPATH` pointing to the reviewed host. See the [worker procedure](../../../skills/seap-kanban/references/lifecycle.md).
+
 ## Set up a trusted caller
 
 Use a reviewed SEAP checkout, Python 3.11+ with Hermes' existing dependencies,
-and the read-only Hermes v1.1.1 source at revision
-`4f19896848cf7d09d934ec99c12f1c2e6c7de6ec` on the trusted Python import path.
+and a complete reviewed Hermes v1.1.1 or v1.1.2 source set from `native.py` on the trusted Python import path.
 A no-argument operator-owned factory constructs `NativeBoard(hermes_root=...,
 board=..., resolve_board=...)` and returns `HermesHost(board, waits_db,
 bridge_db, policy, shared=registry_db)`. `shared` is optional. The factory and

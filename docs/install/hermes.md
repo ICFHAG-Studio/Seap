@@ -1,5 +1,19 @@
 # Install into Hermes
 
+## When you need SEAP Flow Local
+
+Installing profiles and skills gives agents instructions. It does not enable automatic handoffs. **SEAP Flow Local** is a pilot for trusted development machines. Autonomous handoffs require execution mode, not just an enabled plugin. If you already use a verified managed controller, use that instead. In `preview`, the plugin only recommends a route; your team must deliver the request and resume the task manually.
+
+Suppose QA needs a test fixture. Hermes can schedule the task, but a timer cannot tell whether the fixture is ready. A comment on an epic that depends on QA does not give another agent an independent assignment. Repeatedly blocking and reopening the task can send it to `triage`.
+
+In team mode, any enrolled role can ask a specialist directly. If the worker does not know whom to ask, the request goes to the orchestrator. Flow creates an independent assignment and moves the original task to `scheduled` in one transaction. The sender exits without waiting for acknowledgement. The specialist verifies the answer and returns the original task to `ready`. This resumes work; it does not grant a QA pass.
+
+**Trust boundary.** Local mode assumes cooperative agents. It does not grant OS permissions, override operator holds or protect against deliberate changes to writable policy files. Before relying on it, [check the worker setup](../../integrations/hermes/coordination/README.md#local-worker-plugin) and test the full handoff on a disposable board.
+
+Support for enterprise environments is in development. [Contact ICFHAG Studio](mailto:icfhagstudio@gmail.com) for details.
+
+## Install profiles and skills
+
 From a trusted SEAP checkout, point the same installer at the existing Hermes **data root**, not the program folder or an individual profile. Stop affected sessions and writers first. Review the plan, then answer `y` to apply. `--preview` never writes; `--apply` skips the question.
 
 ```powershell
@@ -64,9 +78,12 @@ python -B install.py HOME --migrate-additive PREVIOUS_TOOLKIT --expect-migration
 
 Replace `REVIEWED_SEAL` with the printed `Migration seal`. Without `--apply`, migration only previews. A changed seal requires another review. Each new destination must be absent, even if an existing file has identical bytes. Unsafe paths, missing parent directories, changed selection, removals and non-Markdown delivery changes are refused. Do not use `--force` or edit the receipt to bypass a refusal.
 
-Existing managed Markdown uses the proven old render for three-way comparison. Unowned files are not adopted; accepted local text and absence remain outside removal ownership. If apply reports `CONFLICT`, review and edit only the numbered result files, then rerun with the same migration options and reviewed seal, replacing `--apply` with `--continue`. Use `python -B install.py HOME --abort` (without migration flags) to discard the conflict session. Neither a preview nor an unresolved conflict installs the additions.
+The installer compares each managed Markdown file with the previous and incoming versions. It leaves unmanaged files alone. Uninstall will not remove local edits you chose to keep or restore files you chose to leave absent.
 
-On `RECOVER`, keep writers stopped and use `python -B install.py HOME --apply` from the same incoming toolkit with the same settings, **without** migration flags. Recovery rolls back if the receipt was not committed; otherwise it verifies the committed files and finishes bookkeeping. If recovery refuses drift, preserve the journal and backups and stop. After a successful migration, the same delivery should report `NO_OP`; run the matching `doctor` and inspect the ownership and retained-text readbacks before restarting sessions. Uninstall removes unchanged newly installed references, not local variants. To undo a completed migration, restore the matching pre-migration backup; uninstall is not rollback.
+- `CONFLICT`: edit only the numbered result files. Repeat the migration with the same settings and seal, replacing `--apply` with `--continue`. To cancel, run `python -B install.py HOME --abort` without migration flags. No additions are installed while conflicts remain.
+- `RECOVER`: keep writers stopped. From the same incoming toolkit, run `python -B install.py HOME --apply` with the same settings and **no migration flags**. If the receipt was not committed, recovery rolls back. Otherwise it verifies the files and finishes the update. If files have changed and recovery refuses to proceed, stop and preserve the journal and backups.
+
+Before restarting sessions, repeat the preview (`NO_OP`), run the matching `doctor` and check which files the installer owns and which local edits it kept. Uninstall removes unchanged new references. To undo the migration, restore the matching pre-migration backup.
 
 ## Procedure selection
 

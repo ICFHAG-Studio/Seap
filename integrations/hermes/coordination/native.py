@@ -1,4 +1,4 @@
-"""Opt-in SEAP adapter primitives for a reviewed Hermes v1.1.1 checkout.
+"""Opt-in SEAP adapter primitives for reviewed Hermes v1.1.1 and v1.1.2 checkouts.
 
 Bridge contract (no dependency on pipeline.coordination):
 * Construct NativeBoard(hermes_root=..., board=..., resolve_board=...). The
@@ -14,7 +14,7 @@ Bridge contract (no dependency on pipeline.coordination):
   assigned, claimed run, and returns ParkRef. Use the native event ID as the
   HoldRef version (with a bridge-owned stable lineage) and run_id as generation;
   keep the complete ParkRef. Only one SEAP-tagged, deadline-free park per task.
-  Native v1.1.1 sends a scheduled park to ready, so parking review runs is refused.
+  Both native releases send a scheduled park to ready, so parking review runs is refused.
 * record_answer(park, key=..., author=..., answer=...) persists an already
   authenticated answer, not release authority. Use the core's immutable private
   UUID hex operation key. Keep the exact AnswerReceipt, including comment ID and
@@ -57,22 +57,34 @@ import sqlite3
 import stat
 from typing import Callable
 
-HERMES_VERSION = '1.1.1'
-HERMES_REVISION = '4f19896848cf7d09d934ec99c12f1c2e6c7de6ec'
-# Source pin of the native entry points and their transaction/dispatch helpers.
-# The caller still owns the trust of the checkout, Python process and imports.
-_SOURCE_PINS = {
+# Exact source sets for the native entry points and their reviewed helpers.
+# Revisions identify the reviewed sources, not a runtime Git trust check.
+_COMMON_SOURCE_PINS = {
     'hermes_cli': '980efcc4bd80193e3258b85df02262e39de771352db445c7f3cad56bf6b41eb4',
-    'hermes_cli.kanban_db': 'fdce2eee58186f015e4b0aa8b765183dfb66ccde78ad830022c3ad15645c7dec',
     'hermes_cli.kanban_constants': 'd920006d722b15e90da16267069811128aa8d895393a9aa8d43e13432fb56642',
-    'hermes_cli.kanban_db_schedule': '5fc29ac5e043f7b31d19f4d472b46a223cd1bea5d7cd9381ec266c4b656c9ded',
     'hermes_cli.kanban_db_connect': 'cf9dbcb4e928b704ec9b93f02a2989578f11003857a81991e1942755c20b9e70',
-    'hermes_cli.kanban_db_dispatch': '83404b255646f9e78d7c0fa94563aaf240a0921208f3573ccab3b626f4f6aa2b',
     'hermes_cli.sqlite_safe_read': '310faa6338af035ba81645e04677e6d46030065ab005f06bcb1b01a054a0ff91',
     'agent.delegation_context': '91a4457268f157ec106a4888ca2c2b8b2fd339c72b6d35529a86108861846ba3',
 }
+_RELEASE_PINS = {
+    ('1.1.1', '4f19896848cf7d09d934ec99c12f1c2e6c7de6ec'): {
+        **_COMMON_SOURCE_PINS,
+        'hermes_cli.kanban_db': 'fdce2eee58186f015e4b0aa8b765183dfb66ccde78ad830022c3ad15645c7dec',
+        'hermes_cli.kanban_db_schedule': '5fc29ac5e043f7b31d19f4d472b46a223cd1bea5d7cd9381ec266c4b656c9ded',
+        'hermes_cli.kanban_db_dispatch': '83404b255646f9e78d7c0fa94563aaf240a0921208f3573ccab3b626f4f6aa2b',
+        'hermes_cli.kanban_db_respawn_guard': '3b94363ec05c11a0bf7d9e9f91840c40e87ea13d66a295de5f267d5f70335415',
+    },
+    ('1.1.2', 'd8778557d325ba4ad5c7da02ec9717c7e7b72e66'): {
+        **_COMMON_SOURCE_PINS,
+        'hermes_cli.kanban_db': 'e2411bc70675ba0f86606098eeeccd6788eb897f34c2b3fcae789446c4638429',
+        'hermes_cli.kanban_db_schedule': '7946d9af41f7a9a12372499cf9445b156ed957977c8299627fe6608e23b8cbbf',
+        'hermes_cli.kanban_db_dispatch': 'f2264252fdcc317a8a02f5c23e227ec8cda9078a012807440e04f0dd749b9ff0',
+        'hermes_cli.kanban_db_respawn_guard': 'ca6aca9c3fc713ad4f5f8cec3fc432a31040ac15c0599076edeab8a4a20c9634',
+    },
+}
 _PARK_TAG = 'SEAP-PARK-v1 '
 _ANSWER_TAG = 'SEAP-ANSWER-v1 '
+_MANUAL_STOP_REASON = 'SEAP manual hold: technical request not delivered. Coordinator must reconcile and explicitly unblock.'
 _VETO = 'SEAP native CAS refused'
 _KEY = re.compile(r'[0-9a-f]{32}\Z')
 
@@ -196,21 +208,30 @@ def _pin_path(root, name):
     return path.with_suffix('.py') if name != 'hermes_cli' else path / '__init__.py'
 
 
-def _check_sources(root):
-    for name, digest in _SOURCE_PINS.items():
+def _check_sources(root, release=None):
+    candidates = tuple(_RELEASE_PINS) if release is None else (release,)
+    # Match a complete release, never a per-file union. Read each source once
+    # even when comparing more than one set of pins.
+    names = dict.fromkeys(name for candidate in candidates for name in _RELEASE_PINS[candidate])
+    for name in names:
         path = _pin_path(root, name)
-        if path.resolve(strict=True) != path or sha256(path.read_bytes()).hexdigest() != digest:
-            raise UnsupportedHost(f'unsupported Hermes source: {name}')
+        if path.resolve(strict=True) != path:
+            raise UnsupportedHost(f'unsupported Hermes source path: {name}')
+        digest = sha256(path.read_bytes()).hexdigest()
+        candidates = tuple(candidate for candidate in candidates if _RELEASE_PINS[candidate].get(name) == digest)
+        if not candidates:
+            raise UnsupportedHost(f'unsupported Hermes source: {name} (no matching reviewed source set)')
+    return candidates[0]
 
 
 def _load_native(root):
     try:
-        _check_sources(root)
+        release = _check_sources(root)
         spec = importlib.util.find_spec('hermes_cli')
         if spec is None or not spec.origin or Path(spec.origin).resolve() != _pin_path(root, 'hermes_cli'):
             raise UnsupportedHost('put the reviewed Hermes root on the trusted Python import path')
         kb = importlib.import_module('hermes_cli.kanban_db')
-        for name in _SOURCE_PINS:
+        for name in _RELEASE_PINS[release]:
             mod = importlib.import_module(name)
             if Path(mod.__file__).resolve() != _pin_path(root, name):
                 raise UnsupportedHost(f'unexpected native import origin: {name}')
@@ -220,13 +241,13 @@ def _load_native(root):
         ):
             if getattr(kb, attr).__module__ != name:
                 raise UnsupportedHost(f'unexpected native API origin: {attr}')
-        return kb
+        return kb, release
     except (OSError, ValueError, ImportError, AttributeError, TypeError) as exc:
-        raise UnsupportedHost(f'cannot load pinned Hermes v{HERMES_VERSION}') from exc
+        raise UnsupportedHost('cannot load pinned Hermes sources') from exc
 
 
-# Unknown events are not harmless. The narrow exception is native add_comment;
-# it changes neither the park generation nor the task's execution lifecycle.
+# A successful result for this parked generation can arrive after scheduling.
+# Other generations, failures and unknown events invalidate the park.
 _CURRENT = '''
     t.status = 'scheduled' AND t.scheduled_until IS NULL
     AND t.current_run_id IS NULL AND t.claim_lock IS NULL
@@ -239,7 +260,9 @@ _CURRENT = '''
                    AND r.task_id = t.id AND r.profile = t.assignee
                    AND r.status = 'scheduled' AND r.outcome = 'scheduled' AND r.ended_at IS NOT NULL)
     AND NOT EXISTS (SELECT 1 FROM main.task_events later
-                     WHERE later.task_id = t.id AND later.id > ? AND later.kind <> 'commented')
+                     WHERE later.task_id = t.id AND later.id > ? AND later.kind <> 'commented'
+                       AND NOT COALESCE((later.kind='worker_result' AND later.run_id=?
+                           AND json_extract(later.payload,'$.exit_code')=0),0))
 '''
 _PARENT = '''SELECT 1 FROM main.task_links l LEFT JOIN main.tasks p ON p.id = l.parent_id
              WHERE l.child_id = t.id AND (p.id IS NULL OR p.status IS NULL
@@ -282,7 +305,7 @@ def _park_reason(board, task_id, run_id, assignment, reason):
 def _park_params(park):
     event = _id(park.event_id)
     return (*_assignment_params(park.task_id, park.assignment), event, _id(park.run_id),
-            _payload(park.reason), event)
+            _payload(park.reason), event, park.run_id)
 
 
 def _answer_prefix(tag):
@@ -293,10 +316,12 @@ def _answer_body(park, tag, author, answer):
     return _answer_prefix(tag) + _json({'park': asdict(park), 'author': _text(author), 'answer': _text(answer)})
 
 
-def _first_event(conn, task_id, after):
+def _first_event(conn, task_id, after, parked_run=None):
     return conn.execute('''SELECT id, kind, run_id, payload FROM main.task_events
                            WHERE task_id = ? AND id > ? AND kind <> 'commented'
-                           ORDER BY id LIMIT 1''', (task_id, after)).fetchone()
+                           AND NOT COALESCE((kind='worker_result' AND run_id=?
+                               AND json_extract(payload,'$.exit_code')=0),0)
+                           ORDER BY id LIMIT 1''', (task_id, after, parked_run)).fetchone()
 
 
 def _current(conn, park):
@@ -379,7 +404,7 @@ class NativeBoard:
         self._resolve = resolve_board
         self._board_name = _text(board)
         self._path, self._ref = self._target()
-        self._kb = _load_native(self._root)
+        self._kb, self._release = _load_native(self._root)
 
     @property
     def board(self) -> BoardRef:
@@ -405,7 +430,8 @@ class NativeBoard:
     @contextmanager
     def _db(self, *, read=False):
         try:
-            _check_sources(self._root)
+            # Loaded native modules cannot follow an on-disk version switch.
+            _check_sources(self._root, self._release)
         except OSError as exc:
             raise UnsupportedHost('pinned Hermes sources unavailable') from exc
         self._bound()
@@ -458,7 +484,7 @@ class NativeBoard:
             assignment, park = _assignment(row), None
             if assignment and row['status'] == 'scheduled' and row['scheduled_until'] is None:
                 last = conn.execute('''SELECT id, run_id, kind, payload FROM main.task_events
-                                       WHERE task_id = ? AND kind <> 'commented'
+                                       WHERE task_id = ? AND kind NOT IN ('commented','worker_result')
                                        ORDER BY id DESC LIMIT 1''', (task_id,)).fetchone()
                 if last and last['kind'] == 'scheduled':
                     try:
@@ -471,14 +497,65 @@ class NativeBoard:
                         pass
             return Observation(row['status'], row['current_run_id'], assignment, park, bool(row['parent_blocked']))
 
-    def park(self, task_id: str, *, expected_run_id: int, assignment: Assignment, reason: str) -> ParkRef:
+    def park(self, task_id: str, *, expected_run_id: int, assignment: Assignment, reason: str,
+             authorize=lambda: True) -> ParkRef:
         """Park only the exact ready-origin claimed run, with a deadline-free marker."""
         _text(task_id)
         run_id = _id(expected_run_id)
-        binding = _assignment_params(task_id, assignment)
         marker = _park_reason(self._ref, task_id, run_id, assignment, reason)
+        event_id = self._schedule(task_id, run_id, assignment, marker, authorize)
+        return ParkRef(self._ref, task_id, event_id, run_id, assignment, marker)
+
+    def schedule_manual_stop(self, task_id: str, *, expected_run_id: int, assignment: Assignment, authorize) -> int:
+        """End an undelivered wait natively without creating a releasable Flow park."""
+        return self._schedule(_text(task_id), _id(expected_run_id), assignment, _MANUAL_STOP_REASON, authorize)
+
+    def park_in_transaction(self, conn: sqlite3.Connection, version: int, task_id: str, *,
+                            expected_run_id: int, claim: str, assignment: Assignment, reason: str,
+                            authorize: Callable[[sqlite3.Connection], bool]) -> ParkRef:
+        """Schedule in this board's open write transaction; never begin or commit here.
+
+        The caller opens _db() and native write_txn(), queues and validates the
+        independent task on that same connection, and lets any exception roll
+        back the entire transaction. The trusted guard reads current policy on
+        conn under the write lock. A ParkRef becomes durable only after commit.
+        """
+        self._bound()
+        main = conn.execute('PRAGMA database_list').fetchone()
+        if (not conn.in_transaction or main[1] != 'main' or not main[2]
+                or Path(main[2]).resolve() != self._path or _schema_version(conn) != version):
+            raise UnsupportedHost('expected the verified board write transaction')
+        run_id = _id(expected_run_id)
+        marker = _park_reason(self._ref, _text(task_id), run_id, assignment, reason)
+        if authorize(conn) is not True:
+            raise Refused('Trusted policy denied request')
+        # schedule_task owns a non-nestable write_txn. Reproduce its deadline-free
+        # UPDATE here, then use the same native run finalizer and event writer.
+        changed = conn.execute(f'''UPDATE main.tasks AS t SET status='scheduled',
+                claim_lock=NULL, claim_expires=NULL, worker_pid=NULL, scheduled_until=NULL
+            WHERE {_ASSIGNMENT} AND t.status='running' AND t.current_run_id=?
+              AND t.claim_lock=? AND t.claim_expires>unixepoch() AND NOT EXISTS ({_PARENT})
+              AND EXISTS (SELECT 1 FROM main.task_runs r JOIN main.task_events e
+                          ON e.task_id=r.task_id AND e.run_id=r.id
+                          WHERE r.id=t.current_run_id AND r.task_id=t.id AND r.profile=t.assignee
+                            AND r.status='running' AND r.ended_at IS NULL AND r.claim_lock=t.claim_lock
+                            AND r.claim_expires>unixepoch() AND e.kind='claimed' AND json_valid(e.payload)
+                            AND json_type(e.payload,'$.source_status') IS NULL
+                            AND json_extract(e.payload,'$.run_id')=r.id)''',
+            (*_assignment_params(task_id, assignment), run_id, _text(claim))).rowcount
+        if changed != 1 or self._kb._end_run(
+                conn, task_id, outcome='scheduled', status='scheduled', summary=marker) != run_id:
+            raise Refused('native task or run is no longer current')
+        self._kb._append_event(conn, task_id, 'scheduled', {'reason': marker}, run_id=run_id)
+        receipt = ParkRef(self._ref, task_id, _own_event_id(conn), run_id, assignment, marker)
+        if not _current(conn, receipt):
+            raise Refused('native schedule did not produce the exact park')
+        return receipt
+
+    def _schedule(self, task_id, run_id, assignment, reason, authorize):
+        binding = _assignment_params(task_id, assignment)
         with self._db() as (conn, version):
-            self._register_guard(conn, version, lambda: True)
+            self._register_guard(conn, version, authorize)
             _install_veto(conn, f'''CASE WHEN NEW.status = 'scheduled' AND NEW.scheduled_until IS NULL
                 AND OLD.id = NEW.id AND OLD.status = 'running' AND OLD.current_run_id = ?
                 AND OLD.claim_lock IS NOT NULL
@@ -490,14 +567,14 @@ class NativeBoard:
                                AND json_type(e.payload, '$.source_status') IS NULL
                                AND json_extract(e.payload, '$.run_id') = r.id)
                 THEN seap_native_authorized() ELSE 0 END''', (run_id, *binding))
-            _invoke(lambda: self._kb.schedule_task(conn, task_id, reason=marker, expected_run_id=run_id, until=None))
+            _invoke(lambda: self._kb.schedule_task(conn, task_id, reason=reason, expected_run_id=run_id, until=None))
             event_id = _own_event_id(conn)
             event = conn.execute('''SELECT id FROM main.task_events WHERE task_id = ? AND kind = 'scheduled'
                                     AND id = ? AND run_id = ? AND payload = ?''',
-                                 (task_id, event_id, run_id, _payload(marker))).fetchone()
+                                 (task_id, event_id, run_id, _payload(reason))).fetchone()
             if event is None:
-                raise Unconfirmed('native park committed without verifiable event history')
-            return ParkRef(self._ref, task_id, event_id, run_id, assignment, marker)
+                raise Unconfirmed('native schedule committed without verifiable event history')
+            return event_id
 
     def _find_answer(self, conn, park, tag):
         prefix = _answer_prefix(tag)
@@ -575,7 +652,7 @@ class NativeBoard:
             # on veto with the rest of the transaction.
             _invoke(lambda: self._kb.unblock_task(conn, park.task_id))
             event_id = _own_event_id(conn)
-            event = _first_event(conn, park.task_id, park.event_id)
+            event = _first_event(conn, park.task_id, park.event_id, park.run_id)
             status = _landing_status(event)
             if status is None or event['id'] != event_id:
                 raise Unconfirmed('native release committed without verifiable landing history')
@@ -586,7 +663,7 @@ class NativeBoard:
         self._validate_park(park)
         with self._db(read=True) as (conn, _):
             answer = self._find_answer(conn, park, _operation_tag(key))
-            event = _first_event(conn, park.task_id, park.event_id)
+            event = _first_event(conn, park.task_id, park.event_id, park.run_id)
             if landing is None:
                 if answer is None:
                     return Reconciliation('MISSING')
