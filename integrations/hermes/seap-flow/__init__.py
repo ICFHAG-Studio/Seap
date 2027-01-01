@@ -298,7 +298,7 @@ def register_trusted(ctx, authority):
     schema = SCHEMA
     if team:
         schema = json.loads(json.dumps(SCHEMA))
-        schema['description'] = ('Ask a specialist directly or omit resolver for the orchestrator. '
+        schema['description'] = ('Choose another enrolled specialist. Omit resolver only if the orchestrator is enrolled and is not you. '
             'Use request with question, condition, evidence and resources_released=true. '
             'On scheduled, exit immediately. Never wait for acknowledgement. '
             'On the decision card use resolve with verified=true, answer and evidence.')

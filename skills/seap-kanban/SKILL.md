@@ -5,9 +5,11 @@ description: "Route board work and evidence. Open this skill for lifecycle, sizi
 
 # Route board cards, evidence and bounded rework
 
-Every role can ask a specialist for help. Choose a teammate from the project roster, or ask the orchestrator if ownership is unclear. A team request schedules your task as soon as the board records the independent assignment. Exit on confirmed `scheduled`; do not wait for acknowledgement. A comment on a dependent task is not delivery.
+Every role can ask a specialist for help. Choose a teammate from the project roster, or ask the orchestrator if ownership is unclear. Omit `resolver` only if the orchestrator is enrolled and is not the sender. A team request schedules your task as soon as the board records the independent assignment. Exit on confirmed `scheduled`; do not wait for acknowledgement. A comment on a dependent task is not delivery.
 
-Before a pause or retry, follow the [lifecycle](references/lifecycle.md) and use `seap_flow` when enrolled. Otherwise run `python -B -m pipeline.next_step` from the current routing checkout. A missing slot, test setup, observation or technical decision goes to the teammate who can resolve it. Never turn `KEEP_HOLD` into `kanban_block` (including `kind=capability`) or `needs_input`. If you cannot reach the owner, record the unanswered request and keep the task on hold.
+Before a pause or retry, follow the [lifecycle](references/lifecycle.md) and use `seap_flow` when enrolled. Otherwise prepare a checkpoint as shown in `docs/workflow.md` and run `python -B -m pipeline.next_step current.json --hermes worker` from the current routing checkout. Use the absolute checkpoint path. On retries append `--history` with all earlier paths, oldest first.
+
+A missing slot, test setup, observation or technical decision goes to the teammate who can resolve it. Never turn `KEEP_HOLD` into `kanban_block` (including `kind=capability`) or `needs_input`. If you cannot reach the owner, record the unanswered request and keep the task on hold.
 
 Before any board write, check project policy and allowed assignee names. For a machine-checked exact-revision lane read `references/exact-pair.md` and compare its requirements with the installed host. On a mismatch or unknown policy use a manual handoff; do not dispatch or relax a gate.
 

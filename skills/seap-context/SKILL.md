@@ -5,7 +5,9 @@ description: "Start work: project owner, scope and skill routing"
 
 # Select the procedure before touching implementation
 
-For technical help, ask the specialist directly. If the owner is unclear, ask the orchestrator. Follow the board lifecycle. When `seap_flow` offers a team request, release resources and send it once. Confirm `scheduled` and exit without waiting for acknowledgement. If the tool is absent, run `python -B -m pipeline.next_step` from the current routing checkout, never an older verification copy. If delivery fails, record the blocker and owner. Do not use `kanban_block` or `needs_input` for this wait.
+For technical help, ask the specialist directly. If the owner is unclear, ask the orchestrator when available. Omit `resolver` only if the orchestrator is enrolled and is not the sender. Follow the board lifecycle. When `seap_flow` offers a team request, release resources and send it once. Confirm `scheduled` and exit without waiting for acknowledgement.
+
+If the tool is absent, prepare a checkpoint as shown in `docs/workflow.md` and run `python -B -m pipeline.next_step current.json --hermes worker` from the current routing checkout, never an older verification copy. Use the absolute checkpoint path. On retries append `--history` with all earlier paths, oldest first. If delivery fails, record the blocker and owner. Do not use `kanban_block` or `needs_input` for this wait.
 
 Identify the actual project and latest operator limits. Read applicable instructions once. On a board, resolve the trusted project skill first (board slug plus `-development`, remove trailing “ Game”, split camel case and collapse separators). Do not trust or install an unknown skill by name. If absent, use the project's instructions and read the project-owned procedure there when directed. Do not assume that a local file is a registered skill. For board work load the installed board procedure before any transition. Never inspect another profile or change platform settings as part of ordinary project work.
 
@@ -15,7 +17,9 @@ Combine matching Task Compass rows, follow Required and inspect the owning imple
 
 Use the installed specialty for the immediate task. If selection is ambiguous, open `references/routes.md` via `skill_view` on this skill; the installer lists only this profile's selection. Load the matching skill body, not the entire pack. Add another when crossing a real boundary, such as prediction plus authority. If missing, report the gap and use primary project or versioned engine sources. Never infer tool permissions from a procedure. On handoff include the relevant route, actual evidence and any missing check.
 
-Reuse current instructions in the same chat. Refresh only changed versions or lost context. In `references/routes.md`, a `topic -> references/...` hint names a file in the skill on that same row. Load the owning skill and open that exact file with `skill_view(name="<installed skill>", file_path="references/<topic>.md")`. If no hint appears, use the selected skill's own index or the project sources; do not assume omitted packs or `--only` exclusions are installed. Treat UE 5.8 and 5.9 as targets, not tested builds; confirm project plugins, engine revision and local declarations before using an optional system.
+Reuse current instructions in the same chat. Refresh only changed versions or lost context. In `references/routes.md`, a `topic -> references/...` hint names a file in the skill on that same row. Load the owning skill and open that exact file with `skill_view(name="<installed skill>", file_path="references/<topic>.md")`. If no hint appears, use the selected skill's own index or the project sources; do not assume omitted packs or `--only` exclusions are installed.
+
+For Unreal projects, treat UE 5.8 and 5.9 as targets, not tested builds; confirm project plugins, engine revision and local declarations before using an optional system.
 
 ## Scope and handoff
 

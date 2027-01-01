@@ -192,12 +192,12 @@ If the preview returns `handoff.request`, send that exact request and the questi
 
 In worker mode, repeat the command with `--worker-observation PATH`. Save these fields in a private JSON file:
 
-| Field | Required observation |
-| --- | --- |
-| `identity` | Exact checkpoint identity. |
-| `running`, `ready_origin`, `non_goal`, `policy_allows`, `schedule_available`, `resources_accounted`, `worker_owned`, `unmanaged` | Each must be `true` on the live host. |
-| `receipt` | Object with the exact `request`, `accepted: true`, a nonempty `reference` to the acknowledgement and `channel` set to `direct_ack` or `independent_run`. |
-| `receipt.task` and top-level `parents` | For `independent_run`, give the accepting task ID and map every task in its prerequisite chain to its parent IDs. Use `[]` for roots. |
+| Field                                                                                                                            | Required observation                                                                                                                                     |
+| -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `identity`                                                                                                                       | Exact checkpoint identity.                                                                                                                               |
+| `running`, `ready_origin`, `non_goal`, `policy_allows`, `schedule_available`, `resources_accounted`, `worker_owned`, `unmanaged` | Each must be `true` on the live host.                                                                                                                    |
+| `receipt`                                                                                                                        | Object with the exact `request`, `accepted: true`, a nonempty `reference` to the acknowledgement and `channel` set to `direct_ack` or `independent_run`. |
+| `receipt.task` and top-level `parents`                                                                                           | For `independent_run`, give the accepting task ID and map every task in its prerequisite chain to its parent IDs. Use `[]` for roots.                    |
 
 Confirm a direct reply came from the recipient outside the blocked chain. For a separate run, check that it accepted the request. The preview rejects incomplete graphs, cycles and downstream recipients. It checks consistency, not authenticity: the caller must verify the source, current graph and permissions.
 
@@ -410,7 +410,11 @@ One authorized owner runs `land` after independent approval. The command fast-fo
 
 Use a separate, approved read-only SEAP controller checkout that supports `land`, with Python 3.11+ and Git on `PATH`. Run from the controller, never from a project worktree or the candidate's own copy of SEAP. Use the same controller distribution, effective source settings and harness selection used for `pin` and `verify`; `land` recomputes the pin and requires the SEAP verification provider and `PASS` evidence, even if the project normally uses a lighter documentation gate. The controller disables Git hooks for its Git calls; any required hook-equivalent validation must be covered by the independently approved checks. Those checks are trusted executable code, not sandboxed; hashing the executable does not authenticate its arguments, scripts or dependencies.
 
-Before approval, verify the clean, named linked source and the clean, named target (primary or another linked worktree) in the same repository. Confirm that the pre-landing target commit is an ancestor of the candidate. Check the approved `.seap/seap.toml` and `.seap/features.toml` in the source, target and primary. Record the actual source and target branches and checkout allocations, the clean candidate pair and the distinct pre-landing target pair. The authorized owner must keep the exclusive external reservation until the result is confirmed: stop writers and consumers (including children), pause new claims and coordination, and reconcile outstanding holds and resources with their owners. Audit and release claims through their original owners and checkouts. The command does not release claims or discover processes, hosts, lockers or omitted wait stores. Its lock coordinates only cooperating landing controllers using the same reservation file; proof references are not authentication or enforcement against other writers. Unknown scope, ownership or quiescence means stop.
+Before approval, verify the clean, named linked source and the clean, named target (primary or another linked worktree) in the same repository. Confirm that the pre-landing target commit is an ancestor of the candidate. Check the approved `.seap/seap.toml` and `.seap/features.toml` in the source, target and primary. Record the actual source and target branches and checkout allocations, the clean candidate pair and the distinct pre-landing target pair.
+
+The authorized owner must keep the exclusive external reservation until the result is confirmed: stop writers and consumers (including children), pause new claims and coordination, and reconcile outstanding holds and resources with their owners. Audit and release claims through their original owners and checkouts.
+
+The command does not release claims or discover processes, hosts, lockers or omitted wait stores. Its lock coordinates only cooperating landing controllers using the same reservation file; proof references are not authentication or enforcement against other writers. Unknown scope, ownership or quiescence means stop.
 
 **Schema 1 request.** Use a UTF-8 JSON object (at most 256 KiB) with exactly the fields below. Duplicate keys are rejected; embed `plan` and `evidence` as objects, not paths. SHA-256 values are nonzero 64-character lowercase hex. Use canonical absolute paths with forward slashes (including on Windows), exact spelling and no redirects or aliases.
 

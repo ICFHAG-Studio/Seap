@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -109,6 +110,21 @@ class Routing(unittest.TestCase):
         self.assertIn('owner=orchestrator', preview(receipt=direct)['args']['reason'])
         self.assertNotIn('args', handoff(e, route, 'unsupported', obs))
         self.assertEqual(handoff(e, route, 'managed')['operation'], 'REQUEST_AUTHENTICATED_PARK')
+
+    def test_worker_commands_in_skills(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as folder:
+            checkpoint = Path(folder) / 'current.json'
+            checkpoint.write_text(json.dumps(sample()), encoding='utf-8')
+            for skill in ('seap-context', 'seap-kanban'):
+                with self.subTest(skill=skill):
+                    text = (root / 'skills' / skill / 'SKILL.md').read_text(encoding='utf-8')
+                    match = re.search(r'`python (-B -m pipeline\.next_step[^`]*)`', text)
+                    self.assertIsNotNone(match)
+                    args = [str(checkpoint) if arg == 'current.json' else arg for arg in match[1].split()]
+                    run = subprocess.run([sys.executable, *args], cwd=root, text=True, capture_output=True)
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertEqual(json.loads(run.stdout)['handoff']['operation'], 'kanban_schedule')
 
     def test_cli(self):
         with tempfile.TemporaryDirectory() as folder:

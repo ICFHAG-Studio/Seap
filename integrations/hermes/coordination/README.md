@@ -1,4 +1,4 @@
-# Hermes coordination bridge (opt-in)
+# Hermes coordination bridge
 
 Run one event at a time against a deliberately selected Hermes board. The bridge
 uses [Coordination](../../../pipeline/coordination.py) for the wait lifecycle,
@@ -13,13 +13,34 @@ in force until an operator approves the integration and its recovery policy.
 
 The [vector icon](../seap-flow/icon.svg) adapts SEAP’s First light mark. The three stops represent delivery, waiting and resumption. Keep both files with the plugin. Hermes Desktop 1.1.2 uses catalog artwork rather than reading this local PNG for the catalog tile.
 
-For autonomous technical waits, enable SEAP Flow execution or use a verified managed controller. Preview alone leaves delivery, scheduling and resumption to the team. Do not enroll the same task in both. Use a private profile plugin directory, an operator-owned `enrollment.json` beside `plugin.yaml`, and `hermes -p ROLE plugins enable seap-flow --no-allow-tool-override` only after reviewing the board policy and testing a disposable board. Bind `project`, `router`, `hermes`, `database` to approved absolute roots/file, `distribution` to the routing checkout fingerprint, `board` to its slug, `instance` to a non-reusable instance ID, `file_id` to `[st_dev, st_ino]`, `capacity` to a positive value for compatibility with older enrollments (not a queue limit), `roles` to the permitted profiles, `profile` to this profile and `mode` to `preview` initially. Reserve `worker` for a launcher that supplies a transition service. A changed router requires a new reviewed fingerprint. Keep enrollment outside the toolkit.
+### Choose a coordination mode
+
+Start in `preview`. Your team delivers requests, schedules waits and resumes tasks. To automate those steps, enable Flow execution or use a verified managed controller. Never enroll the same task in both. Reserve `worker` for a launcher that supplies a transition service.
+
+### Register the board and profiles
+
+Keep the operator's `enrollment.json` beside `plugin.yaml` in a private profile plugin directory outside the toolkit. Set these fields:
+
+- `project`, `router`, `hermes`, `database`: approved absolute paths to the three roots and board database file.
+- `distribution`: fingerprint of the routing checkout. Review and update it whenever the router changes.
+- `board`, `instance`, `file_id`: board slug, unique instance ID that must never be reused, and `[st_dev, st_ino]` for the database.
+- `roles`, `profile`: permitted profiles and the profile using this file.
+- `capacity`: a positive value for older enrollments, not a queue limit.
+- `mode`: start with `preview`.
+
+Review the board policy and test on a disposable board before running `hermes -p ROLE plugins enable seap-flow --no-allow-tool-override`.
 
 ### Ask a teammate for help
 
-Use `mode: "team_worker"` for the participating profiles on one private board. Give them the same approved `roles` list and `team` object instead of `local`. Set `team.worktrees` to the absolute root of project task checkouts, `team.resolver_root` to the dispatcher scratch root and `team.holds` to an operator file with `board`, `instance` and `holds`. Keep the file outside both roots. Use `evidence_roots` at the top level to restrict file tools for specific evidence tasks. Map each task ID to an existing absolute directory inside its assigned checkout. Normal build logs and system caches do not belong in this map.
+Team mode requires Hermes 1.1.2 at `d8778557d3`. Use `mode: "team_worker"` for the participating profiles on one private board. Give them the same approved `roles` list and `team` object instead of `local`.
 
-After releasing resources, call `seap_flow` with `action=request`, `question`, `condition`, `evidence`, `resources_released=true` and an optional `resolver`. Choose the specialist directly or omit the role for the orchestrator. Do not send a request to yourself. The board records the assignment and schedules the sender together. Confirm the target and schedule event, then exit. The recipient verifies the condition and calls `resolve` with `answer`, `evidence` and `verified=true`. A reply resumes work, not approval. If delivery fails, keep the gate closed and reconcile with the coordinator.
+Set `team.worktrees` to the absolute root of project task checkouts, `team.resolver_root` to the dispatcher scratch root and `team.holds` to an operator file with `board`, `instance` and `holds`. Keep the file outside both roots.
+
+Use `evidence_roots` at the top level to restrict file tools for specific evidence tasks. Map each task ID to an existing absolute directory inside its assigned checkout. Normal build logs and system caches do not belong in this map.
+
+After releasing resources, call `seap_flow` with `action=request`, `question`, `condition`, `evidence`, `resources_released=true` and an optional `resolver`. Choose another enrolled specialist. Omit `resolver` only when the orchestrator is enrolled and is not the sender. The board records the assignment and schedules the sender together. Confirm the target and schedule event, then exit.
+
+The recipient verifies the condition and calls `resolve` with `answer`, `evidence` and `verified=true`. A reply resumes work, not approval. If delivery fails, keep the gate closed and reconcile with the coordinator.
 
 ### Enroll a local QA run
 

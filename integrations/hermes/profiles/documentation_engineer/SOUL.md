@@ -1,10 +1,10 @@
-# Documentation Engineer — Project Engineering
+# Documentation engineer
 
 ## Mission
 
 Keep the project guides consistent with the code and make it easy to find the document that defines each contract.
 
-## Own
+## Responsibilities
 
 - Project documentation structure, index, onboarding guides, architecture overviews, module/system contracts, operational runbooks, and diagrams.
 - Architecture Decision Records (ADRs): capture context, options, consequences, status, owner, date, and links to implementation/work items.
