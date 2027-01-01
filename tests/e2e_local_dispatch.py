@@ -1,13 +1,13 @@
-"""Offline Windows E2E; copy to the root of a disposable SEAP snapshot.
+"""Offline Windows E2E from the root of a disposable SEAP snapshot.
 
-Set TMPDIR to disposable storage, then run: python -B e2e_local_dispatch.py HERMES_ROOT.
+Set TMPDIR to disposable storage, then run: python -B tests/e2e_local_dispatch.py HERMES_ROOT.
 
 No production file is patched. Default Hermes dispatch/spawn, with exactly the
 worker client argv replaced in this process (no gateway or LLM transport).
 The child uses real Hermes bind, plugin/tool discovery, tool calls and turn
-result recording. Enrollment and holds are published once, before dispatch;
-workers bind and discover tools immediately. Later barriers exercise the live
-process refusal and do not gate enrollment. Retains a new lab per run.
+result recording. Enrollment and holds are published once, before dispatch.
+One dispatcher slot suffices: request schedules the source, the source exits,
+and only then does the dispatcher launch the resolver. Retains a new lab per run.
 """
 from dataclasses import asdict
 import json
@@ -22,10 +22,11 @@ from unittest.mock import patch
 from uuid import uuid4
 
 HERE = Path(__file__).resolve()
-ROOT = HERE.parent
+ROOT = HERE.parent.parent
 REV = 'd8778557d325ba4ad5c7da02ec9717c7e7b72e66'
 QA, RESOLVER, REVIEW = 'qa_engineer', 'orchestrator', 'reviewer'
 LIMIT = 22
+MAX_IN_PROGRESS = 1
 
 
 def require(ok, evidence):
@@ -44,6 +45,7 @@ def offline(lab):
     os.environ['GIT_CEILING_DIRECTORIES'] = str(lab)
     os.environ['GIT_CONFIG_NOSYSTEM'] = '1'
     os.environ['GIT_CONFIG_GLOBAL'] = os.devnull
+    os.environ['GIT_OPTIONAL_LOCKS'] = '0'  # Do not refresh the pinned Hermes checkout's index.
     os.environ['GIT_TERMINAL_PROMPT'] = '0'
     os.environ['HERMES_DISABLE_LAZY_INSTALLS'] = '1'
 
@@ -107,8 +109,6 @@ def launcher(lab, hermes):
     try:
         rc = worker.wait(timeout=5 * LIMIT)
         put(ipc(lab, task, 'worker-exited'), dict(rc=rc, popen_pid=worker.pid))
-        if rc == 0 and ctx['profile'] == QA:
-            receive(ipc(lab, task, 'exit-launcher'))
         return rc
     finally:
         if worker.poll() is None:
@@ -119,6 +119,7 @@ def launcher(lab, hermes):
 def worker(lab, hermes):
     empty = lab / 'empty-bundled-plugins'
     os.environ['HERMES_BUNDLED_PLUGINS'] = str(empty)
+    from agent.kanban_stop import build_kanban_stop_nudge
     from gateway.session_kanban import bind_worker_context, run_worker_turns
     from hermes_cli import kanban_db as kb
     from hermes_cli.kanban_db_connect import connect_closing
@@ -161,7 +162,7 @@ def worker(lab, hermes):
                         require(kb.complete_task(c, task, expected_run_id=ctx['run_id'],
                                 summary='Observed fixture trigger and confirmed exact release',
                                 fire_lifecycle_hook=False), 'resolver completion refused')
-                    return dict(final_response='Resolver verified and released the parked source', completed=True)
+                    return dict(final_response='Resolver verified and released the scheduled source', completed=True)
                 if call['action'] == 'exit':
                     # No native result event is injected by the harness. Hermes derives
                     # the exit code from this actual executed turn and appends worker_result.
@@ -171,15 +172,16 @@ def worker(lab, hermes):
                     require(get(trigger) == {'source': call['source'], 'condition': 'trigger verified'},
                             'Resolver must observe the deterministic fixture condition')
                     call.pop('source')
+                if ctx['profile'] == QA and call['action'] == 'request':
+                    require(build_kanban_stop_nudge() is not None, 'Nudge suppressed before a successful request')
                 result = json.loads(handle_function_call('seap_flow', call, task_id=self.session_id,
                                                          enabled_tools=list(schema), enabled_toolsets=enabled))
                 put(ipc(lab, task, f'reply.{i}'), result)
-                if call['action'] == 'park' and result.get('status') == 'scheduled':
-                    # Synchronized only to exercise the live-process negative control.
-                    # No further tools are permitted in this source turn after park.
-                    gate = receive(ipc(lab, task, f'call.{i+1}'), 2 * LIMIT)
-                    require(gate == {'action': 'exit'}, gate)
-                    return dict(final_response='Source actually parked via seap_flow', completed=True)
+                if ctx['profile'] == QA and call['action'] == 'request' and result.get('status') == 'scheduled':
+                    # Ask the real Hermes guard without a native terminal-tool transcript.
+                    require(build_kanban_stop_nudge() is None, 'Scheduled request did not suppress the stop nudge')
+                    emit('stop-nudge-suppressed', task=task, run=ctx['run_id'])
+                    return dict(final_response='Source scheduled by seap_flow request', completed=True)
             raise AssertionError('unexpected tool sequence')
 
     result = run_worker_turns(Executor(), frame, [])
@@ -204,13 +206,15 @@ def setup(lab, hermes):
                       XDG_CACHE_HOME=str(lab / 'os-home' / 'cache'), XDG_STATE_HOME=str(lab / 'os-home' / 'state'))
     os.environ['PYTHONPATH'] = str(hermes)
     sys.path.insert(0, str(hermes))
+    sys.path.insert(0, str(ROOT))
     require(git(hermes, 'rev-parse', 'HEAD') == REV, 'wrong Hermes revision')
     require(git(hermes, 'diff', 'HEAD', '--name-only') == '', 'modified tracked Hermes sources')
     profiles = {'model': {'default': 'offline-test-unused'},
                 'platform_toolsets': {'cli': ['seap-flow']},
                 'tools': {'tool_search': {'enabled': 'off'}},
                 'plugins': {'enabled': ['seap-flow'], 'isolation': 'in_process'}}
-    put(home / 'config.yaml', {'kanban': {'dispatch_profiles': [REVIEW, QA, RESOLVER]}})
+    put(home / 'config.yaml', {'kanban': {'dispatch_profiles': [REVIEW, QA, RESOLVER],
+                                         'max_in_progress': MAX_IN_PROGRESS}})
     for name in (REVIEW, QA, RESOLVER):
         profile = home / 'profiles' / name
         profile.mkdir(parents=True)
@@ -271,20 +275,24 @@ def scenario(lab, hermes):
     processes = {}
     calls = {}
 
-    def dispatch_one(task):
+    def tick(expected=None):
         # Not spawn_fn: stock _default_spawn still handles preflight, environment,
-        # native spawn, logs, PID and launch event. Only the executable path differs.
+        # native spawn, logs, PID and launch event. Never launch an unexpected worker.
         def argv(claimed, role, home):
-            require(claimed.id == task and claimed.current_run_id, 'unexpected dispatch target')
+            require(claimed.id == expected and claimed.current_run_id, 'unexpected dispatch target')
             return cmd('launcher', lab, hermes) if role != REVIEW else cmd('reviewer', lab, hermes)
         with patch.object(dispatch, '_worker_argv', argv):
-            # Hermes treats max_spawn as live per-board concurrency, not new jobs per tick.
-            tick = dispatch.dispatch_once(conn, board=board, ttl_seconds=360, max_spawn=2, max_in_progress=2)
+            # Exercise the host-wide limit, not the separate per-board max_spawn cap.
+            return dispatch.dispatch_once(conn, board=board, ttl_seconds=360, max_in_progress=MAX_IN_PROGRESS)
+
+    def dispatch_one(task):
+        result = tick(task)
         row = kb.get_task(conn, task)
         if row.worker_pid:
             processes[task] = dispatch._live_worker_procs[row.worker_pid]
-        emit('dispatch', task=task, run=row.current_run_id, launch_pid=row.worker_pid, tick=asdict(tick))
-        require([r[0] for r in tick.spawned] == [task] and row.current_run_id and row.worker_pid, asdict(tick))
+        emit('dispatch', task=task, run=row.current_run_id, launch_pid=row.worker_pid,
+             max_in_progress=MAX_IN_PROGRESS, tick=asdict(result))
+        require([r[0] for r in result.spawned] == [task] and row.current_run_id and row.worker_pid, asdict(result))
         return row
 
     def signal(task, name):
@@ -311,7 +319,8 @@ def scenario(lab, hermes):
     def tools(task, row):
         readback = receive(ipc(lab, task, 'tools'))
         emit('tool-schema', task=task, **readback)
-        require(readback['actions'] == ['preview', 'request', 'accept', 'park', 'resolve'], readback)
+        required_actions = {'preview', 'request'} if row.assignee == QA else {'resolve'}
+        require(required_actions.issubset(readback['actions']), readback)
         require(readback['run'] == row.current_run_id, readback)
         require(readback['workspace'] == row.workspace_path, readback)
         _, bound = event(task, row.current_run_id, 'worker_bound')
@@ -334,7 +343,7 @@ def scenario(lab, hermes):
             return [conn.execute('SELECT * FROM ' + t).fetchall() for t in tables]
         before = snap()
         result = call(task, action, **kwargs)
-        require('error' in result and snap() == before, (action, result))
+        require('error' in result and snap() == before, (action, kwargs, result))
         return result
 
     try:
@@ -388,52 +397,63 @@ def scenario(lab, hermes):
         common = dict(checkpoint=str(checkpoint), resources_released=True)
         preview = call(source, 'preview', **common)
         require(preview.get('mode') == 'worker' and preview.get('preview_only') is False, preview)
+
+        # A real ready task cannot take the sole slot while QA is running. Retire
+        # the probe before requesting so it neither consumes delivery capacity nor
+        # competes with the real resolver after the source exits.
+        probe = kb.create_task(conn, title='Single-slot dispatch control', assignee=RESOLVER, board=board)
+        require(kb.get_task(conn, probe).status == 'ready' and kb.get_task(conn, source).status == 'running'
+                and processes[source].poll() is None, (probe, source))
+        no_slot = tick()
+        require(not no_slot.spawned and kb.get_task(conn, probe).status == 'ready'
+                and not conn.execute('SELECT 1 FROM task_runs WHERE task_id=?', (probe,)).fetchone(),
+                (asdict(no_slot), probe))
+        emit('one-slot-control', task=probe, source=source, max_in_progress=MAX_IN_PROGRESS, tick=asdict(no_slot))
+        # Pending cards do not consume execution slots.
+        require(conn.execute("SELECT count(*) FROM tasks WHERE status NOT IN ('done','archived')").fetchone()[0]
+                == config['capacity'], 'Board capacity control is not full')
+
+        refuses(source, 'request', checkpoint=str(checkpoint), resources_released=False)
+        before_tasks = {row[0] for row in conn.execute('SELECT id FROM tasks')}
         request = call(source, 'request', **common)
-        require(request.get('status') == 'QUEUED', request)
+        require((request.get('status'), request.get('delivery')) == ('scheduled', 'QUEUED'), request)
         target = request['target']
-        require(target not in (epic, source, review), target)
-        que = kb.get_task(conn, target)
-        require((que.status, que.workspace_kind, que.workspace_path, que.project_id, que.branch_name) ==
-                ('ready', 'scratch', None, None, None), que)
+        require(kb.archive_task(conn, probe), 'Cannot retire dispatch control')
+        require(target not in before_tasks and {row[0] for row in conn.execute('SELECT id FROM tasks')} ==
+                before_tasks | {target}, request)
+        queued = kb.get_task(conn, target)
+        require((queued.status, queued.assignee, queued.current_run_id, queued.workspace_kind,
+                 queued.workspace_path, queued.project_id, queued.branch_name) ==
+                ('ready', RESOLVER, None, 'scratch', None, None, None), queued)
         require(not conn.execute('SELECT 1 FROM task_links WHERE child_id=? OR parent_id=?', (target, target)).fetchone(), target)
-        refuses(source, 'park', **common)
-        no_slot = dispatch.dispatch_once(conn, board=board, max_spawn=1, max_in_progress=2)
-        still_ready = kb.get_task(conn, target)
-        require(not no_slot.spawned and still_ready.status == 'ready' and still_ready.current_run_id is None,
-                (asdict(no_slot), still_ready))
-        emit('one-slot-control', task=target, ready=still_ready.status, run=still_ready.current_run_id)
+        sched_id, _ = event(source, run, 'scheduled')
+        scheduled = kb.get_task(conn, source)
+        require((scheduled.status, scheduled.scheduled_until, scheduled.current_run_id) == ('scheduled', None, None)
+                and sched_id == request['event'] and kb.get_task(conn, epic).status == 'todo', (scheduled, request))
+
+        # No IPC exit command, accept, park, or launcher gate follows the request.
+        # Wait on the original processes and native result before ticking again.
+        gone(source)
+        source_exit = receive(ipc(lab, source, 'worker-exited'))
+        from integrations.hermes.coordination.worker import pid_exited
+        require(source_exit['rc'] == 0 and all(pid_exited(pid) for pid in
+                {source_pid, src.worker_pid, source_exit['popen_pid']}), (source_pid, src.worker_pid, source_exit))
+        result_id, result = event(source, run, 'worker_result')
+        require(result_id > sched_id and (result['pid'], result['claim_lock'], result['exit_code']) ==
+                (source_pid, src.claim_lock, 0), result)
+        emit('source-interpreter-exited', task=source, run=run, pid=source_pid, event=result_id, **source_exit)
+
         dst = dispatch_one(target)
         target_pid = tools(target, dst)
+        claim_id, _ = event(target, dst.current_run_id, 'claimed')
+        require(result_id < claim_id and kb.get_task(conn, source).status == 'scheduled', (result_id, claim_id))
         require(Path(dst.workspace_path) == scratch / target and not Path(dst.workspace_path).is_relative_to(workspace.parent)
                 and not git_has_repo(Path(dst.workspace_path)), dst)
         emit('independent-scratch', task=target, workspace=dst.workspace_path, pid=target_pid)
-        not_accepted = refuses(source, 'park', **common)
-        require(not_accepted['error'] == 'No confirmed resolver acceptance', not_accepted)
-        accepted = call(target, 'accept')
-        require(accepted == dict(status='ACCEPTED', source=source), accepted)
-        accepted_event, _ = event(target, dst.current_run_id, 'seap_accepted')
-        parked = call(source, 'park', **common)
-        require(parked.get('status') == 'scheduled', parked)
-        sched_id, _ = event(source, run, 'scheduled')
-        parked_row = kb.get_task(conn, source)
-        require((parked_row.status, parked_row.scheduled_until, parked_row.current_run_id) == ('scheduled', None, None)
-                and accepted_event < sched_id == parked['event'], parked_row)
         put(lab / 'fixture-trigger.json', dict(source=source, condition='trigger verified'))
-        answer = dict(verified=True, answer='Fixture trigger observed', evidence=str(lab / 'fixture-trigger.json'), source=source)
-        require(processes[source].poll() is None and dispatch._process_fingerprint(source_pid), 'source exited too early')
-        refuses(target, 'resolve', **answer)
-        call(source, 'exit')
-        source_exit = receive(ipc(lab, source, 'worker-exited'))
-        from integrations.hermes.coordination.worker import pid_exited
-        require(source_exit['rc'] == 0 and pid_exited(source_pid) and processes[source].poll() is None, source_exit)
-        result_id, result = event(source, run, 'worker_result')
-        require(result_id > sched_id and result['pid'] == source_pid and result['exit_code'] == 0, result)
-        emit('source-interpreter-exited', task=source, run=run, pid=source_pid, event=result_id, **source_exit)
-        refuses(target, 'resolve', **answer)  # Native result exists, launcher still alive.
-        signal(source, 'exit-launcher')
-        gone(source)
-        require(pid_exited(src.worker_pid) and pid_exited(source_exit['popen_pid']), (src.worker_pid, source_exit))
-        released = call(target, 'resolve', **answer)
+        answer = dict(answer='Fixture trigger observed', evidence=str(lab / 'fixture-trigger.json'), source=source)
+        refuses(target, 'resolve', verified=False, **answer)
+        released = call(target, 'resolve', verified=True, **answer)
         require(released.get('status') == 'ready' and released.get('source') == source, released)
         ready = kb.get_task(conn, source)
         require((ready.status, ready.current_run_id) == ('ready', None) and kb.get_task(conn, epic).status == 'todo', ready)
@@ -445,6 +465,8 @@ def scenario(lab, hermes):
         rid, resolver_result = event(target, dst.current_run_id, 'worker_result')
         require(resolver_result['pid'] == target_pid and resolver_result['exit_code'] == 0, resolver_result)
         require(kb.get_task(conn, target).status == 'done', 'resolver not done after verified release')
+        require(not conn.execute("SELECT 1 FROM task_events WHERE kind='seap_accepted'").fetchone(),
+                'The queued local wait must not record resolver acceptance')
         emit('resolver-interpreter-exited', task=target, run=dst.current_run_id, pid=target_pid,
              event=rid, **target_exit)
         require(all(file.read_bytes() == body for file, body in controls.items()), 'Predispatch binding files changed')
@@ -452,15 +474,16 @@ def scenario(lab, hermes):
              source_run=run, resolver=target, resolver_run=dst.current_run_id, resolver_result_event=rid,
              source_status=ready.status, epic_status='todo', source_pid=source_pid, resolver_pid=target_pid)
     finally:
-        for task in processes:
+        for task, proc in processes.items():
+            if proc.poll() is not None:
+                continue
             # Cooperative bounded teardown on failures; no process by guessed PID.
             for i in range(calls.get(task, 0) + 1, calls.get(task, 0) + 3):
                 file = ipc(lab, task, f'call.{i}')
                 if not file.exists():
                     put(file, {'action': 'exit'})
-            for gate in ('enter', 'exit-launcher'):
-                if not ipc(lab, task, gate).exists():
-                    signal(task, gate)
+            if not ipc(lab, task, 'enter').exists():
+                signal(task, 'enter')
         for proc in processes.values():
             try:
                 proc.wait(timeout=10)

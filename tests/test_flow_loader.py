@@ -14,6 +14,27 @@ from pipeline.config import ROOT, distribution
 
 
 class LoaderTest(unittest.TestCase):
+    def test_team_roster_exposes_request_and_resolve_without_self_assignment(self):
+        from unittest.mock import Mock
+        roles = ['coder', 'architect', 'orchestrator']
+        with tempfile.TemporaryDirectory() as folder:
+            plugin = Path(folder) / 'plugin'
+            shutil.copytree(ROOT / 'integrations/hermes/seap-flow', plugin)
+            spec = importlib.util.spec_from_file_location('team_loader', plugin / '__init__.py')
+            entry = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(entry)
+            for profile in roles:
+                config = dict(profile=profile, roles=roles, mode='team_worker', team={})
+                (plugin / 'enrollment.json').write_text(json.dumps(config), encoding='utf-8')
+                ctx = Mock(seap_transition_authority=None)
+                entry.register(ctx)
+                props = ctx.register_tool.call_args.kwargs['schema']['parameters']['properties']
+                self.assertEqual(props['action']['enum'], ['request', 'resolve'])
+                self.assertEqual(set(props['resolver']['enum']), set(roles) - {profile})
+                self.assertIn('question', props)
+                self.assertNotIn('checkpoint', props)
+                ctx.register_hook.assert_called_once()
+
     def test_preimport_pin_and_default_authority(self):
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder)

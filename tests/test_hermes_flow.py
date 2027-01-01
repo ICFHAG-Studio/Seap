@@ -365,7 +365,7 @@ class FlowTest(unittest.TestCase):
         self.assertIsNotNone(build_kanban_stop_nudge())
 
     def test_missing_policy_fields_capacity_and_ownership(self):
-        self.config['capacity'] = 2
+        self.config['capacity'] = 0
         plugin = self.bind(self.source_context)
         self.assertIn('capacity', self.assert_refused(plugin.call, 'request', **self.params)['error'])
         self.config['capacity'] = 10

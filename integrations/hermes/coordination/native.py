@@ -84,6 +84,7 @@ _RELEASE_PINS = {
 }
 _PARK_TAG = 'SEAP-PARK-v1 '
 _ANSWER_TAG = 'SEAP-ANSWER-v1 '
+_MANUAL_STOP_REASON = 'SEAP manual hold: technical request not delivered. Coordinator must reconcile and explicitly unblock.'
 _VETO = 'SEAP native CAS refused'
 _KEY = re.compile(r'[0-9a-f]{32}\Z')
 
@@ -501,8 +502,58 @@ class NativeBoard:
         """Park only the exact ready-origin claimed run, with a deadline-free marker."""
         _text(task_id)
         run_id = _id(expected_run_id)
-        binding = _assignment_params(task_id, assignment)
         marker = _park_reason(self._ref, task_id, run_id, assignment, reason)
+        event_id = self._schedule(task_id, run_id, assignment, marker, authorize)
+        return ParkRef(self._ref, task_id, event_id, run_id, assignment, marker)
+
+    def schedule_manual_stop(self, task_id: str, *, expected_run_id: int, assignment: Assignment, authorize) -> int:
+        """End an undelivered wait natively without creating a releasable Flow park."""
+        return self._schedule(_text(task_id), _id(expected_run_id), assignment, _MANUAL_STOP_REASON, authorize)
+
+    def park_in_transaction(self, conn: sqlite3.Connection, version: int, task_id: str, *,
+                            expected_run_id: int, claim: str, assignment: Assignment, reason: str,
+                            authorize: Callable[[sqlite3.Connection], bool]) -> ParkRef:
+        """Schedule in this board's open write transaction; never begin or commit here.
+
+        The caller opens _db() and native write_txn(), queues and validates the
+        independent task on that same connection, and lets any exception roll
+        back the entire transaction. The trusted guard reads current policy on
+        conn under the write lock. A ParkRef becomes durable only after commit.
+        """
+        self._bound()
+        main = conn.execute('PRAGMA database_list').fetchone()
+        if (not conn.in_transaction or main[1] != 'main' or not main[2]
+                or Path(main[2]).resolve() != self._path or _schema_version(conn) != version):
+            raise UnsupportedHost('expected the verified board write transaction')
+        run_id = _id(expected_run_id)
+        marker = _park_reason(self._ref, _text(task_id), run_id, assignment, reason)
+        if authorize(conn) is not True:
+            raise Refused('Trusted policy denied request')
+        # schedule_task owns a non-nestable write_txn. Reproduce its deadline-free
+        # UPDATE here, then use the same native run finalizer and event writer.
+        changed = conn.execute(f'''UPDATE main.tasks AS t SET status='scheduled',
+                claim_lock=NULL, claim_expires=NULL, worker_pid=NULL, scheduled_until=NULL
+            WHERE {_ASSIGNMENT} AND t.status='running' AND t.current_run_id=?
+              AND t.claim_lock=? AND t.claim_expires>unixepoch() AND NOT EXISTS ({_PARENT})
+              AND EXISTS (SELECT 1 FROM main.task_runs r JOIN main.task_events e
+                          ON e.task_id=r.task_id AND e.run_id=r.id
+                          WHERE r.id=t.current_run_id AND r.task_id=t.id AND r.profile=t.assignee
+                            AND r.status='running' AND r.ended_at IS NULL AND r.claim_lock=t.claim_lock
+                            AND r.claim_expires>unixepoch() AND e.kind='claimed' AND json_valid(e.payload)
+                            AND json_type(e.payload,'$.source_status') IS NULL
+                            AND json_extract(e.payload,'$.run_id')=r.id)''',
+            (*_assignment_params(task_id, assignment), run_id, _text(claim))).rowcount
+        if changed != 1 or self._kb._end_run(
+                conn, task_id, outcome='scheduled', status='scheduled', summary=marker) != run_id:
+            raise Refused('native task or run is no longer current')
+        self._kb._append_event(conn, task_id, 'scheduled', {'reason': marker}, run_id=run_id)
+        receipt = ParkRef(self._ref, task_id, _own_event_id(conn), run_id, assignment, marker)
+        if not _current(conn, receipt):
+            raise Refused('native schedule did not produce the exact park')
+        return receipt
+
+    def _schedule(self, task_id, run_id, assignment, reason, authorize):
+        binding = _assignment_params(task_id, assignment)
         with self._db() as (conn, version):
             self._register_guard(conn, version, authorize)
             _install_veto(conn, f'''CASE WHEN NEW.status = 'scheduled' AND NEW.scheduled_until IS NULL
@@ -516,14 +567,14 @@ class NativeBoard:
                                AND json_type(e.payload, '$.source_status') IS NULL
                                AND json_extract(e.payload, '$.run_id') = r.id)
                 THEN seap_native_authorized() ELSE 0 END''', (run_id, *binding))
-            _invoke(lambda: self._kb.schedule_task(conn, task_id, reason=marker, expected_run_id=run_id, until=None))
+            _invoke(lambda: self._kb.schedule_task(conn, task_id, reason=reason, expected_run_id=run_id, until=None))
             event_id = _own_event_id(conn)
             event = conn.execute('''SELECT id FROM main.task_events WHERE task_id = ? AND kind = 'scheduled'
                                     AND id = ? AND run_id = ? AND payload = ?''',
-                                 (task_id, event_id, run_id, _payload(marker))).fetchone()
+                                 (task_id, event_id, run_id, _payload(reason))).fetchone()
             if event is None:
-                raise Unconfirmed('native park committed without verifiable event history')
-            return ParkRef(self._ref, task_id, event_id, run_id, assignment, marker)
+                raise Unconfirmed('native schedule committed without verifiable event history')
+            return event_id
 
     def _find_answer(self, conn, park, tag):
         prefix = _answer_prefix(tag)

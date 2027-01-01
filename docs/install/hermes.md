@@ -6,7 +6,7 @@ Installing profiles and skills gives agents instructions. It does not enable aut
 
 Suppose QA needs a test fixture. Hermes can schedule the task, but a timer cannot tell whether the fixture is ready. A comment on an epic that depends on QA does not give another agent an independent assignment. Repeatedly blocking and reopening the task can send it to `triage`.
 
-Flow uses the Hermes dispatcher to assign a separate request. The worker waits for another agent to accept it before moving the original task to `scheduled`. The resolver checks the evidence and the revision before returning the task to the queue. This resumes verification; it does not grant a QA pass. If no agent accepts, the coordinator must intervene.
+In team mode, any enrolled role can ask a specialist directly. If the worker does not know whom to ask, the request goes to the orchestrator. Flow creates an independent assignment and moves the original task to `scheduled` in one transaction. The sender exits without waiting for acknowledgement. The specialist verifies the answer and returns the original task to `ready`. This resumes work; it does not grant a QA pass.
 
 **Trust boundary.** Local mode assumes cooperative agents. It does not grant OS permissions, override operator holds or protect against deliberate changes to writable policy files. Before relying on it, [check the worker setup](../../integrations/hermes/coordination/README.md#local-worker-plugin) and test the full handoff on a disposable board.
 

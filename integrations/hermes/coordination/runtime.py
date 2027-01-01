@@ -1,18 +1,19 @@
 """Explicit, event-driven worker handoffs. No model calls or dispatcher changes."""
+from contextlib import ExitStack
 from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import subprocess
-import tomllib
 from typing import Callable
 from uuid import uuid4
 
 from pipeline.coordination import Identity
-from pipeline.flow import load
+from pipeline.flow import load, pin
 from .native import (AnswerReceipt, Assignment, BoardRef, BoardTarget, NativeBoard, ParkRef, Refused,
                      _answer_body, _assignment, _current, _operation_tag, _schema_version)
-from .worker import Worker, active_run, message, owned, parents_clear, park, prior_worker_exited, queue, route, ticket_key
+from .worker import (Worker, active_run, delivery_key, message, owned, parents_clear, park, prior_worker_exited,
+                     queue, queue_and_schedule, route, ticket_key)
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,10 @@ def require(condition, reason):
 
 def park_reason(identity, target, run, ack):
     return f'Technical request accepted by {target}, run {run}, key {ack["key"]}; check {identity.remaining_check}'
+
+
+def local_park_reason(target, request):
+    return f'Local technical request queued for {target}; request pin {pin(request)}'
 
 
 def checkout_path(path):
@@ -146,21 +151,52 @@ class Session:
 
     def source_scope(self, ident=None):
         """Read-only scope check for routing and the native-tool veto; not a write grant."""
+        with self.board._db(read=True) as (conn, _):
+            return self._source_scope(conn, ident)
+
+    def _source_scope(self, conn, ident=None):
         if not self.mode or self.worker.profile not in self.config['roles']:
             return False
         if ident and (ident.task, ident.run, ident.board) != (self.worker.task, str(self.worker.run), self.board.board.board):
             return False
-        with self.board._db(read=True) as (conn, _):
-            if not owned(conn, self.worker):
-                return False
-            if self.local:
-                row = active_run(conn, self.worker.task, self.worker.run)
-                run = self.local.enrolled_run(conn, self.local.scope[self.local.run_key])
-                return (row is not None and run is not None and self.local.source_worker(self.worker, run)
-                        and self.local.source(conn, row, _assignment(row))
-                        and self.local.live(conn, self.worker.task, self.worker.run, actor=True)
-                        and (ident is None or self.local.identity_matches(ident, run)))
-            return parents_clear(conn, self.worker.task)
+        if not owned(conn, self.worker):
+            return False
+        if self.local:
+            row = active_run(conn, self.worker.task, self.worker.run)
+            run = self.local.enrolled_run(conn, self.local.scope[self.local.run_key])
+            return (row is not None and run is not None and self.local.source_worker(self.worker, run)
+                    and self.local.source(conn, row, _assignment(row), run)
+                    and self.local.live(conn, self.worker.task, self.worker.run, actor=True)
+                    and (ident is None or self.local.identity_matches(ident, run)))
+        return parents_clear(conn, self.worker.task)
+
+    def manual_stop(self):
+        """Safety-only stop: never deliver, acknowledge or authorize a resume."""
+        board, worker = self.board, self.worker
+        require(self.local and board._release[0] == '1.1.2' and worker.profile == 'qa_engineer',
+                'Manual stop requires an enrolled Hermes 1.1.2 QA worker')
+        state = board.observe(worker.task)
+        require(state and state.assignment and state.run_id == worker.run, 'Source run changed')
+        with ExitStack() as registries:
+            def authorized():
+                # The native schedule owns the board write lock here. Keep the
+                # rollback-mode resource snapshots open through commit.
+                with board._db(read=True) as (conn, _):
+                    key = delivery_key(board.board.instance, board.board.board, worker.task, worker.run)
+                    if not self._source_scope(conn):
+                        return False
+                    row = active_run(conn, worker.task, worker.run)
+                    if row['native_started_at'] != row['worker_started_at'] or conn.execute(
+                            'SELECT 1 FROM tasks WHERE idempotency_key=? LIMIT 1', (key,)).fetchone():
+                        return False
+                    return self.local.resources_clear(through_commit=registries)
+
+            event = board.schedule_manual_stop(worker.task, expected_run_id=worker.run,
+                                               assignment=state.assignment, authorize=authorized)
+        state = board.observe(worker.task)
+        require(state and state.status == 'scheduled' and state.run_id is None and state.park is None,
+                'Unconfirmed manual stop; reconcile')
+        return event
 
     def successor_scope(self):
         """Scope discovery for after_run only; each write still rechecks policy under its guard."""
@@ -176,7 +212,8 @@ class Session:
             return (run is not None and target_run == self.worker.run and self.local.identity_matches(ident, run)
                     and req.get('local_scope') == self.local.request_binding(run))
 
-    def policy(self, conn, action, identity, req, *, target=None, run=None, parked=None, answer=None, evidence=None):
+    def policy(self, conn, action, identity, req, *, target=None, run=None, parked=None, answer=None, evidence=None,
+               registries=None):
         if (not self.mode
                 or self.worker.profile not in self.config['roles'] or identity.board != self.board.board.board
                 or req['resolver'] not in self.config['roles']
@@ -193,7 +230,7 @@ class Session:
             return False
         ctx = PolicyContext(action, self.board.board, self.worker, identity, assignment,
                             json.dumps(req, sort_keys=True, ensure_ascii=False), target, run, parked, answer, evidence)
-        decision = self.local.decide(conn, ctx, req) if self.local else self.authority(ctx)
+        decision = self.local.decide(conn, ctx, req, registries=registries) if self.local else self.authority(ctx)
         return candidate(identity, assignment, self.root, decision)
 
     def ticket(self, conn, task):
@@ -203,9 +240,12 @@ class Session:
         require(row and row[3], 'Independent resolver has not started')
         req = json.loads(row[0].split('\n\n', 1)[1])
         ident = Identity(**req['identity'])
-        require(row[0] == message(req) and row[1] == req['resolver'] and row[1] in self.config['roles']
+        require(row[0] == message(req, local=self.local is not None) and row[1] == req['resolver'] and row[1] in self.config['roles']
                 and row[2] == ticket_key(self.board, ident) and ident.board == self.board.board.board,
                 'Changed resolver assignment')
+        if self.local:
+            matches = conn.execute('SELECT id FROM tasks WHERE idempotency_key=? LIMIT 2', (row[2],)).fetchall()
+            require([r[0] for r in matches] == [task], 'Ambiguous resolver delivery')
         return ident, req, row[3]
 
     @staticmethod
@@ -232,27 +272,36 @@ class Session:
         require(checkout_path(event['identity']['workspace']) == root, 'Wrong worker checkout')
         history = [checkpoint(file) for file in args.get('history', [])]
         action = args['action']
+        require(not self.local or action != 'park', 'Local request schedules the source; there is no separate park')
         selected = 'unsupported'
         if self.config.get('mode') == 'managed':
             selected = 'managed'
         elif self.source_scope(Identity(**event['identity'])):
             selected = 'worker'
         selected, decision, result = route(event, history, enrollment=selected)
+        escalation = None
         if self.local and selected == 'worker':
             from .local import ACTIONS
             proposal = result.get('request', {})
-            if (proposal.get('action') not in ACTIONS or proposal.get('condition') != self.local.scope['condition']
+            if proposal.get('action') == 'ESCALATE':
+                escalation = self.local.fixture_repeat(event, history)
+            if ((proposal.get('action') not in ACTIONS and escalation is None)
+                    or (self.local.fixture_replan is not None and escalation is None)
+                    or proposal.get('condition') != self.local.scope['condition']
                     or proposal.get('resolver') != self.local.scope['resolver']):
                 selected, decision, result = route(event, history, enrollment='unsupported')
         if action != 'preview':
             require(selected == 'worker', 'No live worker authority')
             if self.local:
-                require(args.get('resources_released') is True, 'Confirm local resource release before requesting or parking')
+                require(args.get('resources_released') is True, 'Confirm local resource release before requesting')
                 require('request' in result, 'No supported technical request for the local QA wait')
         if action == 'preview' or 'request' not in result:
             if action == 'preview' and 'request' in result:
                 # A proposal must not arm the plugin's pending-wait veto.
                 result['proposal'] = result.pop('request')
+                if self.local and selected == 'worker':
+                    result['reason'] = 'REQUEST_REQUIRED'
+                    return dict(mode=selected, action=decision['action'], handoff=result, next_action='request')
             return dict(mode=selected, action=decision['action'], handoff=result)
         req = result['request']
         ident = Identity(**req['identity'])
@@ -263,15 +312,20 @@ class Session:
         require(req['resolver'] in self.config['roles'], 'No independent specialist')
         if self.local:
             req = dict(req, local_scope=self.local.request_binding(self.worker.run), criteria=event['criteria'])
+            if escalation is not None:
+                req['fixture_repeat'] = escalation
+            with ExitStack() as registries:
+                target, event_id = queue_and_schedule(self.board, ident, self.worker, req,
+                    capacity=self.config['capacity'],
+                    authorize=lambda conn, target: self.policy(conn, 'request', ident, req, target=target,
+                                                                registries=registries),
+                    reason=lambda target: local_park_reason(target, req))
+            return dict(status='scheduled', target=target, event=event_id, delivery='QUEUED')
         if action == 'request':
-            if self.local:
-                cap = self.local.capacity()
-            else:
-                settings = tomllib.loads((self.root / '.seap/seap.toml').read_text(encoding='utf-8-sig'))
-                cap = settings['workspace']['max_parallel_tasks']
-                require(type(cap) is int and cap > 0, 'Unknown capacity')
+            cap = self.config['capacity']
+            require(type(cap) is int and cap > 0, 'Unknown capacity')
             target = queue(self.board, ident, self.worker, req, resolver=req['resolver'],
-                           capacity=min(cap, self.config['capacity']),
+                           capacity=cap,
                            authorize=lambda conn, target, run: self.policy(conn, 'request', ident, req,
                                                                           target=target, run=run))
             return dict(status='QUEUED', target=target, next='park after seap_accepted; do not block')
@@ -296,17 +350,29 @@ class Session:
         require(observation and observation.park == receipt, 'Unconfirmed park; reconcile')
         return dict(status='scheduled', target=target, event=receipt.event_id)
 
+    @staticmethod
+    def matching_park(state, identity, reason):
+        parked = state.park if state else None
+        require(parked and parked.run_id == int(identity.run) and not state.blocked_by_parent
+                and json.loads(parked.reason.split(' ', 1)[1])['reason'] == reason, 'No matching park')
+        return parked
+
     def accept(self):
         worker, board = self.worker, self.board
         with board._db() as (conn, _), board._kb.write_txn(conn):
             identity, req, run = self.ticket(conn, worker.task)
-            require(run == worker.run and self.policy(conn, 'accept', identity, req, target=worker.task, run=run),
+            parked = None
+            if self.local:
+                parked = self.matching_park(board.observe(identity.task), identity, local_park_reason(worker.task, req))
+            require(run == worker.run and self.policy(conn, 'accept', identity, req, target=worker.task, run=run,
+                                                       parked=parked),
                     'Trusted policy denied acceptance or source changed')
             if not self.ack(conn, worker.task, run, req):
                 board._kb._append_event(conn, worker.task, 'seap_accepted',
                                         {'request': req, 'key': uuid4().hex}, run_id=run)
-                board._kb.add_comment(conn, identity.task, worker.profile,
-                    f'SEAP: запрос принят {worker.task}, run {run}. Выполните seap_flow park с прежним checkpoint.')
+                if not self.local:
+                    board._kb.add_comment(conn, identity.task, worker.profile,
+                        f'SEAP: запрос принят {worker.task}, run {run}. Выполните seap_flow park с прежним checkpoint.')
             return dict(status='ACCEPTED', source=identity.task)
 
     def resolve(self, args):
@@ -318,26 +384,33 @@ class Session:
         with board._db(read=True) as (conn, _):
             identity, req, run = self.ticket(conn, worker.task)
             require(run == worker.run, 'Stale resolver run')
-            ack = self.ack(conn, worker.task, run, req)
-        state = board.observe(identity.task)
-        parked = state.park if state else None
-        require(ack and parked and parked.run_id == int(identity.run) and not state.blocked_by_parent
-                and json.loads(parked.reason.split(' ', 1)[1])['reason'] ==
-                park_reason(identity, worker.task, run, ack), 'No matching park')
+            ack = None if self.local else self.ack(conn, worker.task, run, req)
+        require(self.local or ack, 'No matching park')
+        reason = local_park_reason(worker.task, req) if self.local else park_reason(identity, worker.task, run, ack)
+        parked = self.matching_park(board.observe(identity.task), identity, reason)
 
-        def authorized(conn):
+        def authorized(conn, *, report_failures=False):
+            # Read the pre-unblock row under each write lock: Hermes would
+            # otherwise clear failure diagnostics during native unblock.
+            failures = conn.execute('SELECT consecutive_failures,last_failure_error FROM tasks WHERE id=?',
+                                    (identity.task,)).fetchone()
+            if failures is None or failures[0] != 0 or failures[1] not in (None, ''):
+                require(not report_failures, 'QA failure diagnostics must be reconciled before resolve')
+                return False
             return (self.ticket(conn, worker.task) == (identity, req, run)
-                    and self.ack(conn, worker.task, run, req) == ack and prior_worker_exited(conn, parked)
+                    and (self.local or self.ack(conn, worker.task, run, req) == ack) and prior_worker_exited(conn, parked)
                     and self.policy(conn, 'resolve', identity, req, target=worker.task, run=run, parked=parked,
                                     answer=answer, evidence=evidence))
 
         # Native record_answer doesn't take a policy guard. Compose the same exact
         # receipt under our own lock so a rejected resolve cannot leave an answer.
-        tag = _operation_tag(ack['key'])
+        # Local answer retries use the exact park generation, not an optional acknowledgement.
+        key = pin([board.board.instance, identity.task, parked.event_id, reason])[:32] if self.local else ack['key']
+        tag = _operation_tag(key)
         body = _answer_body(parked, tag, worker.profile, answer + '\n' + evidence)
         with board._db() as (conn, version), board._kb.write_txn(conn):
             board._bound()
-            require(_schema_version(conn) == version and authorized(conn),
+            require(_schema_version(conn) == version and authorized(conn, report_failures=True),
                     'Wait for clean source worker exit or reconcile denied/changed policy')
             receipt = board._find_answer(conn, parked, tag)
             if receipt is None:

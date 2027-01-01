@@ -6,11 +6,23 @@ Save one JSON checkpoint per run in the approved private evidence directory. Use
 
 ### Enrolled Hermes workers
 
+If the tool offers `question` and `resolver`, use the team route. Finish independent work first. Save progress and release your resources. Use `seap_flow` with `action=request`, a specific `question`, the `condition` for resuming, a safe `evidence` reference and `resources_released=true`. Set `resolver` to the specialist who can answer. Omit it to ask `orchestrator` when unsure. Do not ask yourself or create a cycle. A request for advice does not delegate implementation, change permissions or waive review.
+
+For example, a developer who needs a design decision can ask `architect` which component owns retries. Include the conflicting requirements and a reference to the failing case. If the board returns `scheduled` with a target and an event, exit immediately. Do not wait for anyone to accept, poll, call `park` or send another terminal command. If delivery is uncertain, check both cards and contact the coordinator directly rather than duplicating the request.
+
+On the independent decision card, verify the condition and evidence. Send `action=resolve` with `verified=true`, `answer` and `evidence`. Check that the original task returned to `ready` before closing your decision. No acknowledgement is required. A refusal is not permission to unblock manually. Resume the original work from the saved progress and check the answer against the current revision.
+
+Use absolute paths in the approved evidence directory for agent-created fixtures, reports and selected evidence. Leave routine build and runtime logs, caches and temporary files in their normal locations unless project policy says otherwise. Preserve only the excerpts or traces needed to verify a result. Set the build working directory on the subprocess, not the session. If an agent writes an artifact outside its scope, stop the affected operation, record the path and hash, preserve the file and notify the coordinator directly. Continue safe offline diagnosis. Cleanup requires separate authorization.
+
+### Workers with a checkpoint-based tool
+
+These steps apply only if the tool offers `checkpoint` and `preview`. `next_action=request` means send the technical request, not that it was delivered. `KEEP_HOLD` keeps the gate closed during delivery. A separate safety incident must stay stopped until assessed; never hide it in a fixture request or restart on a comment alone.
+
 Use `seap_flow` with `action=preview`, the absolute `checkpoint` path and `history` in chronological order. If the result says `preview_only`, no transition or delivery is available. Send the request directly to the coordinator and keep the manual hold. Do not switch to another controller.
 
-Only when the tool offers `request` in worker mode, release resources, check existing work, then use `action=request` with the same inputs and `resources_released=true`. A queued card is not acceptance. Continue independent checks. After the resolver accepts, use `action=park` with those same inputs. Confirm `scheduled`; do not call another terminal tool. If delivery fails or acceptance is missing, keep the manual hold. Do not poll or call `kanban_block`.
+For checkpoint-based local QA, release resources, check existing work and use `action=request` with the same inputs and `resources_released=true` when offered. On confirmed `scheduled`, exit immediately. If delivery fails, keep the manual hold and notify the coordinator. Do not poll or call `kanban_block`.
 
-On the separate decision card use `action=accept`. Verify the changed condition, pair, plan, prior worker exit, slot release and absence of other holds. Only then use `action=resolve` with `verified=true`, `answer` and `evidence`. Check the returned source and status before completing the decision card. Never mark the original gate passed. A refusal requires reconciliation, not a direct unblock.
+Verify the changed condition, pair, plan, prior worker exit, slot release and absence of other holds before resolving a QA request. Never mark the original gate passed. Only a controller that explicitly requires a separate receipt uses `accept` followed by `park`.
 
 ### Preview without the plugin
 

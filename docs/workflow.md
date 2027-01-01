@@ -192,12 +192,12 @@ If the preview returns `handoff.request`, send that exact request and the questi
 
 In worker mode, repeat the command with `--worker-observation PATH`. Save these fields in a private JSON file:
 
-| Field                                                                                                                            | Required observation                                                                                                                                     |
-| -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `identity`                                                                                                                       | Exact checkpoint identity.                                                                                                                               |
-| `running`, `ready_origin`, `non_goal`, `policy_allows`, `schedule_available`, `resources_accounted`, `worker_owned`, `unmanaged` | Each must be `true` on the live host.                                                                                                                    |
-| `receipt`                                                                                                                        | Object with the exact `request`, `accepted: true`, a nonempty `reference` to the acknowledgement and `channel` set to `direct_ack` or `independent_run`. |
-| `receipt.task` and top-level `parents`                                                                                           | For `independent_run`, give the accepting task ID and map every task in its prerequisite chain to its parent IDs. Use `[]` for roots.                    |
+| Field | Required observation |
+| --- | --- |
+| `identity` | Exact checkpoint identity. |
+| `running`, `ready_origin`, `non_goal`, `policy_allows`, `schedule_available`, `resources_accounted`, `worker_owned`, `unmanaged` | Each must be `true` on the live host. |
+| `receipt` | Object with the exact `request`, `accepted: true`, a nonempty `reference` to the acknowledgement and `channel` set to `direct_ack` or `independent_run`. |
+| `receipt.task` and top-level `parents` | For `independent_run`, give the accepting task ID and map every task in its prerequisite chain to its parent IDs. Use `[]` for roots. |
 
 Confirm a direct reply came from the recipient outside the blocked chain. For a separate run, check that it accepted the request. The preview rejects incomplete graphs, cycles and downstream recipients. It checks consistency, not authenticity: the caller must verify the source, current graph and permissions.
 
