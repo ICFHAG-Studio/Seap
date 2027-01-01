@@ -2,17 +2,41 @@
 
 ## Before pausing or retrying a task
 
-Save one ordered JSON checkpoint per run in the approved private evidence directory, using the example in `docs/workflow.md` in the trusted toolkit. Keep a stable criterion ID and condition, evidence locator, current pair and all verdicts. Before waiting or retrying run `python -B -m pipeline.next_step current.json --history prior.json --hermes worker` there from the toolkit with absolute evidence paths. Omit history only on the first run. Use `managed` instead for an enrolled bridge; never mix paths. Unknown policy, goal mode, review runs, missing tools or unresolved ownership: use `unsupported` and preserve the hold.
+Save one JSON checkpoint per run in the approved private evidence directory. Use the example in `docs/workflow.md`. Keep the check ID, resume condition, evidence location, commit, tree and all verdicts. Use a frozen controller only for the verification operations bound to its pin. Route waits with the current installation.
 
-An authorized worker can pause only its own run, and only if it claimed the task from `ready`. Confirm that the person responsible for unblocking the task received the request and that any resource releases are accounted for. Check the current task, run, commit and tree again. Use the returned `kanban_schedule` arguments without a timer and confirm that the board now shows `scheduled`. This does not resume the run. Send managed requests to the authenticated controller and verify prerequisite links separately. Do not substitute `needs_input` on refusal. On `ESCALATE`, `REVALIDATE` or `AWAIT_DECISION`, contact the named owner before retrying. `HANDOFF` does not waive review or tests.
+### Enrolled Hermes workers
 
-Use `docs/workflow.md` in the trusted checkout for supported operations and the selected host's actual policy for board transitions. If either the operation or authority is missing, retain the hold in a manual ledger and name the next owner. Never invent a command or map an unknown state by similarity.
+Use `seap_flow` with `action=preview`, the absolute `checkpoint` path and `history` in chronological order. If the result says `preview_only`, no transition or delivery is available. Send the request directly to the coordinator and keep the manual hold. Do not switch to another controller.
+
+Only when the tool offers `request` in worker mode, release resources, check existing work, then use `action=request` with the same inputs and `resources_released=true`. A queued card is not acceptance. Continue independent checks. After the resolver accepts, use `action=park` with those same inputs. Confirm `scheduled`; do not call another terminal tool. If delivery fails or acceptance is missing, keep the manual hold. Do not poll or call `kanban_block`.
+
+On the separate decision card use `action=accept`. Verify the changed condition, pair, plan, prior worker exit, slot release and absence of other holds. Only then use `action=resolve` with `verified=true`, `answer` and `evidence`. Check the returned source and status before completing the decision card. Never mark the original gate passed. A refusal requires reconciliation, not a direct unblock.
+
+### Preview without the plugin
+
+From the current routing checkout run `python -B -m pipeline.next_step current.json --history prior.json --hermes worker` with absolute paths. Include all earlier checkpoints, oldest first. Omit history only on the first run.
+
+- **Managed:** use `--hermes managed` instead. Send the order only to the authenticated controller.
+- **Unsupported:** for a goal or review run, missing tool, unknown policy or unclear ownership, use `--hermes unsupported`. Record the obstacle and contact the owner directly. Keep the manual hold even after acknowledgement. Do not switch to worker mode.
+- **Worker:** pause only your own authorized run claimed from `ready`. Account for resources and confirm the owner received the request. If the preview includes `handoff.request`, follow the receipt steps below.
+
+Send the exact request through an authorized channel. A mention on a dependent epic cannot start its owner. Get a direct acknowledgement outside that chain or confirm that an independent run accepted the request. Check all its prerequisites. Reuse existing work; only an authorized coordinator may assign separate work after checking capacity and duplicates.
+
+Without a receipt, report the undelivered request to the coordinator and keep a manual hold. Never substitute `kanban_block` or `needs_input`.
+
+**Worker mode only:** after confirming receipt, repeat the preview with `--worker-observation PATH` as described in `docs/workflow.md` under “Technical wait receipt”. Recheck the task, run, commit and tree before using the returned `kanban_schedule` arguments. Set no timer. Confirm `scheduled` on the board and check dependency links separately.
+
+On `ESCALATE`, `REVALIDATE` or `AWAIT_DECISION`, consult the named owner before retrying. `HANDOFF` does not waive review or tests. If the host lacks a required operation, record the hold and next owner in the manual ledger.
 
 ## Intake and running work
 
 Read the live item, current owner, latest attempt, parents, children and project policy. Check one observable outcome, exclusions, executable acceptance, exact workspace, resources and all real prerequisites before dispatch. Record a short plan and estimate. Mark readiness only when the owner has supplied the required evidence and the dependencies are satisfied; report actual transitions after readback. A progress comment records a meaningful milestone or change of direction, not readiness or completion.
 
-Resolve a technical unknown first from existing decisions, evidence and the owning teammate. Send one bounded question with the disputed constraint, options, evidence, recommended default and impact of delay. Use the researcher for an evidence gap, architect for a design choice, DevOps for an environment problem and steward for a host-policy question. Do not ask the user to resolve ordinary technical questions. Continue independent authorized work, not the affected decision path. Record a delegated decision with its owner, authority, scope, rationale and validation; do not reuse it as precedent outside that scope. Send product intent, risk acceptance, added scope or spend, new access, destructive actions and release decisions to the authorized human. Silence, deadlines and board activity do not supply consent.
+The coordinator chooses the method within the approved task. QA can prepare and run an isolated fixture without a new approval if it preserves the candidate, plan and criteria, stays within authorized resources, access and budget, and adds no material risk. Respect explicit holds and role restrictions. A permission granted only to the author does not extend to QA.
+
+Check existing decisions first. Ask the researcher for evidence, the architect for design, DevOps for environment issues or the steward for host policy. Record who decided, under what authority, why and how to verify it. Keep that decision within its original scope.
+
+Ask the user for product choices, risk acceptance, changes to scope, criteria, budget or access, destructive actions, releases and any explicitly reserved decision. Name the limit, evidence, alternatives, recommendation and cost of delay. Request only the necessary change. Continue unaffected work. Silence or a deadline does not grant permission.
 
 ## Wait without redispatch
 

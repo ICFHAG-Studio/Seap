@@ -71,6 +71,45 @@ class Routing(unittest.TestCase):
             e = sample(cause=cause)
             self.assertEqual(handoff(e, decide(e), mode)['operation'], expected)
 
+    def test_technical_receipt(self):
+        e = sample(cause='fixture')
+        route = decide(e)
+        manual = handoff(e, route, 'unsupported')
+        self.assertFalse(manual['block_allowed'])
+        request = manual['request']
+        self.assertEqual(request['resolver'], 'orchestrator')
+        obs = dict(identity=e['identity'], running=True, ready_origin=True, non_goal=True,
+                   policy_allows=True, schedule_available=True, resources_accounted=True,
+                   worker_owned=True, unmanaged=True)
+
+        def preview(**changes):
+            return handoff(e, route, 'worker', {**obs, **changes})
+
+        self.assertEqual(preview()['reason'], 'DELIVER_REQUEST')
+        receipt = dict(request=request, reference='run:9', accepted=True,
+                       channel='independent_run', task='epic')
+        obs.update(receipt=receipt, parents={'epic': ['other'], 'other': ['job']})
+        self.assertEqual(preview()['reason'], 'ROUTE_INDEPENDENTLY')
+        for graph in ({}, {'epic': ['epic']}, {'epic': ['unknown']}):
+            self.assertNotIn('args', preview(parents=graph))
+        chain = {str(i): [str(i + 1)] for i in range(1600)}
+        chain.update({'epic': ['0', '1'], '1600': []})
+        self.assertEqual(preview(parents=chain)['operation'], 'kanban_schedule')
+        for invalid in ('job', '0'):
+            chain['1600'] = [invalid]
+            self.assertEqual(preview(parents=chain)['reason'], 'ROUTE_INDEPENDENTLY')
+        obs['parents'] = {'epic': []}
+        self.assertEqual(preview()['operation'], 'kanban_schedule')
+        for key in list(obs):
+            self.assertNotIn('args', preview(**{key: None}))
+        for change in (dict(channel='comment'), dict(accepted=1), dict(reference=''),
+                       dict(request=dict(request, identity=dict(e['identity'], run='2')))):
+            self.assertNotIn('args', preview(receipt=dict(receipt, **change)))
+        direct = dict(request=request, reference='ack:1', accepted=True, channel='direct_ack')
+        self.assertIn('owner=orchestrator', preview(receipt=direct)['args']['reason'])
+        self.assertNotIn('args', handoff(e, route, 'unsupported', obs))
+        self.assertEqual(handoff(e, route, 'managed')['operation'], 'REQUEST_AUTHENTICATED_PARK')
+
     def test_cli(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'checkpoint.json'

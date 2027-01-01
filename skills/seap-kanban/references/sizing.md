@@ -1,6 +1,6 @@
 # Plan around evidence, not file count
 
-Budget the executable remainder, not the whole transcript. Separate independently testable fixture preparation from a missing authorization. Use one checkpoint per run, not one new card per reserved slot.
+Estimate the work still needed. If QA can prepare and test a fixture within the approved limits, assign that work. If a specific permission is missing, identify it first. Save one checkpoint per run. Reserving a slot does not need a separate card.
 
 Read the current request, dependencies, unresolved decisions and latest attempts. Write one observable outcome and a counterexample. Check whether another open item already owns that result, including replacement revisions. Reuse it rather than cloning a blocked task.
 

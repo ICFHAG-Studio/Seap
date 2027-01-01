@@ -7,11 +7,43 @@ for resource conditions. It does not discover boards, configure profiles, dispat
 workers, poll, call models, or open a chat. The existing manual workflow remains
 in force until an operator approves the integration and its recovery policy.
 
+## Local worker plugin
+
+![SEAP Flow](../seap-flow/icon.png)
+
+The [vector icon](../seap-flow/icon.svg) adapts SEAP’s First light mark. The three stops represent delivery, acceptance and resumption. Keep both files with the plugin. Hermes Desktop 1.1.2 uses catalog artwork rather than reading this local PNG for the catalog tile.
+
+For autonomous technical waits, enable SEAP Flow execution or use a verified managed controller. Preview alone leaves delivery, scheduling and resumption to the team. Do not enroll the same task in both. Use a private profile plugin directory, an operator-owned `enrollment.json` beside `plugin.yaml`, and `hermes -p ROLE plugins enable seap-flow --no-allow-tool-override` only after reviewing the board policy and testing a disposable board. Bind `project`, `router`, `hermes`, `database` to approved absolute roots/file, `distribution` to the routing checkout fingerprint, `board` to its slug, `instance` to a non-reusable instance ID, `file_id` to `[st_dev, st_ino]`, `capacity` to the board limit, `roles` to the permitted profiles, `profile` to this profile and `mode` to `preview` initially. Reserve `worker` for a launcher that supplies a transition service. A changed router requires a new reviewed fingerprint. Keep enrollment outside the toolkit.
+
+### Enroll a local QA run
+
+`after_run` requires the reviewed Hermes 1.1.2 sources (`d8778557d3`). The reviewed 1.1.1 dispatcher omits the assignee from `claimed`; use an exact `run` if known before registration, otherwise coordinate manually.
+
+**Before enabling execution**, check `hermes -p ROLE config get plugins.isolation` for both QA and the resolver. Both require `plugins.isolation: in_process`: Flow verifies that the tool runs in the worker’s own process. A separate plugin host has a different PID. If either profile requires `host` or the actual process is uncertain, keep manual coordination. Do not relax profile isolation to pass this check. `plugins doctor --ci` checks discovery and registration, not worker identity or readiness to execute.
+
+The profile installer does not copy the plugin. With affected workers stopped, copy the reviewed `integrations/hermes/seap-flow` directory into each participating profile’s `plugins` directory. Back up existing files and keep enrollment private. Start with `mode: "preview"` and run `hermes -p ROLE plugins doctor --ci seap-flow` for both roles. Preview registers no veto.
+
+For local execution use `mode: "local_worker"` **instead of** `worker` in both files. Set `roles` to `qa_engineer` and the resolver, and change only `profile` between copies. Use the same `local` object:
+
+- Bind `task`, `project_id`, `kind`, `branch`, `epic`, `remaining_check` and `condition` to the actual QA assignment and check. Use exactly one selector: `run` for an already known run, or `after_run` for the last closed run of this task before dispatch. The latter selects only the first subsequent run of this task, even if unrelated tasks run in between. A missed attempt consumes the authorization. Never guess a run ID. If history is missing, coordinate manually.
+- Set `assigned` and `candidate` to objects containing absolute `path`, full `commit` and `tree`. Use `evidence_only: true` for a separate candidate. Set `review` to the direct reviewer’s `task`, `run`, `profile`, absolute `plan` path and approved `pin`.
+- If another SEAP version approved the plan, set `local.review.controller` to an object with its absolute `path` and reviewed `distribution` fingerprint. Use a separate source-only snapshot outside the project, router and scratch workspace. Flow checks the fingerprint before and after running the verification CLI in isolation. A mismatch or timeout stops the transition. Do not replace the approved plan pin with the router’s result.
+- Set `resolver` to the independent role and `resolver_root` to the dispatcher’s scratch workspace root. Point `holds` at an operator-maintained JSON file outside the checkouts and scratch, with `board`, `instance`, `task`, the same selector and value (`run` or `after_run`) and a `holds` list. Only an explicitly empty list permits transitions. Keep resources released throughout the handoff.
+
+Validate on a disposable board first. Confirm both workers see `seap_flow`, the resolver accepts the independent request, QA parks and exits, and the resolver returns that exact wait to `ready`. This grants the resolver a narrow application-level transition on another card, not general unblock access or additional OS rights. A manual schedule is not a Flow park. Reconcile outstanding waits before restoring the previous files and restarting workers.
+
+**Local pilot.** Use only with cooperative agents on a private development machine. The operator scopes the pilot to a selected task and revision. Local checks catch mistakes, not deliberate edits to the policy or board. A local process check is not a guarantee that all descendants exited. Never use this mode to override a pause, change acceptance criteria or grant OS permissions. Rehearse the full handoff on a disposable board before enrolling a live task.
+
+**Protected deployment.** A trusted launcher must provide the callable `ctx.seap_transition_authority` before registration. The callable takes a `PolicyContext` and returns a `PolicyDecision` as defined in `runtime.py`. No configuration flag or model argument authorizes board writes. Protect the plugin, enrollment and pinned routing installation from worker writes. Use a dedicated worker interpreter per run. The loader verifies the distribution before importing SEAP. Do not enable execution on a shared writable checkout.
+
+Only an executing worker registration installs the pre-tool veto. It does not intercept shell commands or other clients. It uses the normal dispatcher and an independent decision-only scratch card, never a repository assignment. Require an available resolver and a spare worker slot. A stopped dispatcher, failed resolver, unsupported workspace, missing tool or changed checkout requires manual reconciliation. A successful worker result alone is not proof of process exit. No recurring jobs. Finish or hand off open waits before disabling with `hermes -p ROLE plugins disable seap-flow`.
+
+Run `python -B -m unittest discover -s tests -p test_hermes_flow.py` with `SEAP_TEST_SCRATCH` set to private scratch and both `SEAP_TEST_HERMES_ROOT` and `PYTHONPATH` pointing to the reviewed host. See the [worker procedure](../../../skills/seap-kanban/references/lifecycle.md).
+
 ## Set up a trusted caller
 
 Use a reviewed SEAP checkout, Python 3.11+ with Hermes' existing dependencies,
-and the read-only Hermes v1.1.1 source at revision
-`4f19896848cf7d09d934ec99c12f1c2e6c7de6ec` on the trusted Python import path.
+and a complete reviewed Hermes v1.1.1 or v1.1.2 source set from `native.py` on the trusted Python import path.
 A no-argument operator-owned factory constructs `NativeBoard(hermes_root=...,
 board=..., resolve_board=...)` and returns `HermesHost(board, waits_db,
 bridge_db, policy, shared=registry_db)`. `shared` is optional. The factory and

@@ -6,6 +6,7 @@ This repository develops SEAP itself. Treat prompts, procedures and examples as 
 
 Check the assigned worktree, branch and existing changes before editing. Preserve unrelated work. Open only the route you need; use the [documentation index](docs/index.md) if the task crosses areas.
 
+- Writing: follow the [writing style guide](WRITING_STYLE.md). Write all repository text in English.
 - CLI, claims and verification: [workflow](docs/workflow.md), then `pipeline/` and the matching tests.
 - Installation and removal: [installation guide](docs/install.md), then the relevant installer. Test in disposable destinations only.
 - Integrations: read `integrations/<name>/AGENTS.md` before changing an adapter or its shared dependencies. Keep integration and project policy out of the core.

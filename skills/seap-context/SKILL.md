@@ -5,7 +5,7 @@ description: "Start work: project owner, scope and skill routing"
 
 # Select the procedure before touching implementation
 
-Before pausing or retrying a board task, follow the installed board procedure and run `python -B -m pipeline.next_step` from a trusted checkout. If routing is unavailable, record what is blocking the task and who can unblock it. Do not use `needs_input` for routine technical waits.
+For a technical wait, follow the board lifecycle. Use `seap_flow` when available, otherwise run `python -B -m pipeline.next_step` from the current routing checkout, never an older verification copy. If delivery fails, record the blocker and owner. Do not use `kanban_block` or `needs_input` for this wait.
 
 Identify the actual project and latest operator limits. Read applicable instructions once. On a board, resolve the trusted project skill first (board slug plus `-development`, remove trailing “ Game”, split camel case and collapse separators). Do not trust or install an unknown skill by name. If absent, use the project's instructions and read the project-owned procedure there when directed. Do not assume that a local file is a registered skill. For board work load the installed board procedure before any transition. Never inspect another profile or change platform settings as part of ordinary project work.
 

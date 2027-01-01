@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">SEAP Flow</title>
+  <desc id="desc">A pale sun dissolves into dotted pixels over a turquoise ocean. Three connected stops trace an S in the water.</desc>
+  <defs>
+    <radialGradient id="sky" cx="50%" cy="47%" r="60%">
+      <stop stop-color="#236466"/>
+      <stop offset=".56" stop-color="#0c313d"/>
+      <stop offset="1" stop-color="#071c2a"/>
+    </radialGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#fff9df"/>
+      <stop offset=".7" stop-color="#ffe2ac"/>
+      <stop offset="1" stop-color="#ffbf86"/>
+    </linearGradient>
+    <linearGradient id="tide" x2=".85" y2=".55">
+      <stop stop-color="#39827f"/>
+      <stop offset=".45" stop-color="#4fafab"/>
+      <stop offset="1" stop-color="#93dad5"/>
+    </linearGradient>
+    <linearGradient id="foam">
+      <stop stop-color="#63d2c6"/>
+      <stop offset=".6" stop-color="#bcfff1"/>
+      <stop offset="1" stop-color="#69c6ba"/>
+    </linearGradient>
+    <path id="cell" fill-rule="evenodd" d="M0 0h8v8H0z M5.6 4a1.6 1.6 0 1 0-3.2 0 1.6 1.6 0 1 0 3.2 0"/>
+    <path id="pin" d="M0 0h5v5H0z"/>
+  </defs>
+  <rect width="512" height="512" rx="108" fill="url(#sky)"/>
+  <path fill="url(#sun)" d="M149 231a107 107 0 0 1 196-59h-9v12h12v12h-12v12h-12v12h12v11z"/>
+  <g fill="#ffe3b3">
+    <use xlink:href="#cell" x="340" y="174"/>
+    <use xlink:href="#cell" x="352" y="186"/>
+    <use xlink:href="#cell" x="340" y="198"/>
+    <use xlink:href="#cell" x="328" y="210"/>
+    <use xlink:href="#cell" x="340" y="222"/>
+    <use xlink:href="#cell" x="364" y="198"/>
+    <use xlink:href="#cell" x="352" y="210"/>
+    <use xlink:href="#cell" x="364" y="222"/>
+    <use xlink:href="#cell" x="376" y="210"/>
+    <use xlink:href="#cell" x="400" y="222"/>
+    <use xlink:href="#pin" x="365" y="175" opacity=".62"/>
+    <use xlink:href="#pin" x="389" y="199" opacity=".82"/>
+    <use xlink:href="#pin" x="389" y="223" opacity=".75"/>
+    <use xlink:href="#pin" x="413" y="211" opacity=".48"/>
+    <use xlink:href="#pin" x="425" y="223" opacity=".38"/>
+  </g>
+  <path fill="#fdf7dc" d="M60 243Q256 235 452 243Q256 251 60 243"/>
+  <path d="M80 269H204Q154 287 142 314Q102 299 80 269M432 269H394Q380 298 316 311Q409 308 432 269M296 354Q273 390 202 405Q345 393 386 331Q339 351 296 354" fill="url(#tide)"/>
+  <path d="M338 278C222 278 152 316 257 331S279 385 150 385" fill="none" stroke="url(#foam)" stroke-width="16" stroke-linecap="round"/>
+  <g stroke="#103340" stroke-width="8">
+    <circle cx="338" cy="278" r="23" fill="#ffe3b3"/>
+    <circle cx="257" cy="331" r="23" fill="#bcfff1"/>
+    <circle cx="150" cy="385" r="23" fill="#7fdfcf"/>
+  </g>
+</svg>

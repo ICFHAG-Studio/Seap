@@ -5,7 +5,7 @@ description: "Route board work and evidence. Open this skill for lifecycle, sizi
 
 # Route board cards, evidence and bounded rework
 
-Before pausing or retrying a task, run `python -B -m pipeline.next_step` from the trusted toolkit as described in [lifecycle](references/lifecycle.md). Do not use `kanban_block` / `needs_input` for a missing slot, test harness, evidence or technical decision. If routing is unavailable, record the wait and who can unblock it instead of requeuing the task.
+Before a pause or retry, follow the [lifecycle](references/lifecycle.md) and use `seap_flow` when enrolled. Otherwise run `python -B -m pipeline.next_step` from the current routing checkout. A missing slot, test setup, observation or technical decision goes to the teammate who can resolve it. Never turn `KEEP_HOLD` into `kanban_block` (including `kind=capability`) or `needs_input`. If you cannot reach the owner, record the unanswered request and keep the task on hold.
 
 Before any board write, check project policy and allowed assignee names. For a machine-checked exact-revision lane read `references/exact-pair.md` and compare its requirements with the installed host. On a mismatch or unknown policy use a manual handoff; do not dispatch or relax a gate.
 

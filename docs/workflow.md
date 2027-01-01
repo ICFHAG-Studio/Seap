@@ -174,9 +174,32 @@ python -B -m pipeline.next_step current.json --hermes worker
 On subsequent runs, pass the earlier records in order, oldest first: `--history first.json second.json`. Check that the records match the task, candidate commit and tree, claim, test method, resource release and any decisions. Use stable check IDs and references that do not expose private data. Keep `FAIL`, `BLOCKED` and `NOT RUN` results. If the commit or tree changes, recheck every criterion; if the scope changes, get approval for the new scope. Do not retry just because earlier records are missing, or count a process start as a completed check.
 
 - Use `work`, `defect` or `evidence` for execution, correction or verification. HANDOFF is not a verdict. Complete independent authorized checks first.
-- Use `resource`, `quota`, `dependency`, `design`, `fixture` or `environment` for technical waits. Verify an actual parent edge; never invent a dependency. Use `authority` only for a human decision, `unknown` for coordinator escalation. Repeated unchanged waits require a new strategy; do not ask the same human twice.
-- Use `--hermes worker` only for an authorized worker pausing its own run, after notifying the person responsible for unblocking it and confirming which resources to release. The task must have been `ready` when the worker claimed it. Check the host policy, task and run before using the proposed `kanban_schedule` arguments. Set no timer and confirm that the board shows `scheduled`. Scheduling does not notify anyone or resume the run. For goal mode, review runs or unknown support, use `--hermes unsupported` and record the wait manually instead of blocking again with `needs_input`.
-- Use `--hermes managed` for an enrolled controller. The preview only recommends what to do. To pause the task and record delivery, the controller calls `integrations.hermes.coordination.routing.park_checkpoint(host, reference, event, history)` with an authenticated order whose topic is the outstanding check ID. Follow the [bridge guide](../integrations/hermes/coordination/README.md) for approval, receipts and worker exit checks before resuming. Do not release these waits directly on the board or switch between the two paths.
+- Use `resource`, `quota`, `dependency`, `design`, `fixture` or `environment` for technical waits. Check actual dependency links. If the cause is unclear, use `unknown` and ask the coordinator. Change the approach before retrying the same blocked check.
+- Use `fixture` when QA needs a test setup. The coordinator can assign it without asking the user if it preserves the approved result, candidate, plan and criteria, fits the permitted resources, budget and access, and adds no material risk. A method need not be listed by name. Honor explicit limits, including restrictions on who can use a tool.
+- Use `authority` for a decision reserved for the user or a change to those limits. State which limit, why an allowed alternative will not work and exactly what approval is needed. For example, QA may run an isolated test on its own process but cannot grant itself access to another team's environment. Reuse an existing decision only within its scope.
+
+### Choose the Hermes mode
+
+For technical waits on an enrolled board, use the [local worker plugin](../integrations/hermes/coordination/README.md#local-worker-plugin). It selects the mode from the enrollment and live claim. The checkout that reproduces an old verification pin does not select the routing code. The following flags are for preview only.
+
+- `--hermes managed`: send the authenticated order to the enrolled controller. It calls `integrations.hermes.coordination.routing.park_checkpoint(host, reference, event, history)` with the outstanding check ID as the topic. Follow the [bridge guide](../integrations/hermes/coordination/README.md). Do not switch paths or release a managed wait directly on the board.
+- `--hermes unsupported`: for goal mode, review runs or unknown support, record the missing prerequisite and deliver the request manually.
+- `--hermes worker`: only an authorized worker can pause its own run claimed from `ready`. Confirm delivery, account for resources and recheck policy, task and run. Use the returned `kanban_schedule` arguments without a timer. Confirm `scheduled` on the board. Scheduling neither notifies the recipient nor resumes work.
+
+### Technical wait receipt
+
+If the preview returns `handoff.request`, send that exact request and the question to the named recipient. For a missing fixture, the coordinator arranges setup and QA verifies the result. A comment on a dependent epic cannot wake its owner. Never turn `KEEP_HOLD` into `kanban_block`, including `capability` or `needs_input`.
+
+In worker mode, repeat the command with `--worker-observation PATH`. Save these fields in a private JSON file:
+
+| Field                                                                                                                            | Required observation                                                                                                                                     |
+| -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `identity`                                                                                                                       | Exact checkpoint identity.                                                                                                                               |
+| `running`, `ready_origin`, `non_goal`, `policy_allows`, `schedule_available`, `resources_accounted`, `worker_owned`, `unmanaged` | Each must be `true` on the live host.                                                                                                                    |
+| `receipt`                                                                                                                        | Object with the exact `request`, `accepted: true`, a nonempty `reference` to the acknowledgement and `channel` set to `direct_ack` or `independent_run`. |
+| `receipt.task` and top-level `parents`                                                                                           | For `independent_run`, give the accepting task ID and map every task in its prerequisite chain to its parent IDs. Use `[]` for roots.                    |
+
+Confirm a direct reply came from the recipient outside the blocked chain. For a separate run, check that it accepted the request. The preview rejects incomplete graphs, cycles and downstream recipients. It checks consistency, not authenticity: the caller must verify the source, current graph and permissions.
 
 In this record, `method` describes the setup (for example, `desktop`), and `mode` says how the check runs (for example, `AGENT_DRIVEN`). The [acceptance planner](handoff.md#choose-how-to-run-each-check) uses a separate format.
 

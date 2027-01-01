@@ -6,6 +6,8 @@ For a single task, copy the [handoff template](handoff.md). No installation is r
 
 Use `python install.py PATH` for either an existing project directory or an existing [Hermes data root](install/hermes.md). Run it from the trusted SEAP checkout you want to install. The installer previews the detected destination and asks before writing. Use `--preview` to inspect the plan without writes, or `--diff` to include a local-to-incoming text comparison. The diff is not a patch or a prediction of the final merge. `--apply` explicitly skips confirmation; do not combine it with inspection or conflict-session flags.
 
+**Using Hermes?** Before installing, check [when you need SEAP Flow Local](install/hermes.md#when-you-need-seap-flow-local). Profiles alone do not automate technical handoffs.
+
 ## Initialize the project
 
 Run the [installer](../install.py) from your SEAP checkout with the path to your existing project:
