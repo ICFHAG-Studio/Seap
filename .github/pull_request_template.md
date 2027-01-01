@@ -10,4 +10,4 @@ Include the steps, expected result and actual result. Note any checks you could 
 
 Flag new permissions, model calls, costs, dependencies or migration steps. Identify third-party and AI-generated material. For adaptations, include sources, revisions, licenses, changes and notices. Omit private logs and credentials.
 
-- [ ] I have the right to submit this change under the [contribution terms](https://github.com/ICFHAG-Studio/Seap/blob/main/CONTRIBUTING.md#contribution-licensing).
+- [ ] I have the right to submit this change under the [contribution terms](https://github.com/ICFHAG-Studio/Seap/blob/develop/CONTRIBUTING.md#contribution-licensing).

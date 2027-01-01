@@ -217,6 +217,7 @@ def _checkout(root, commit, tree):
     landing.quiet_git(root, private, common)
     require(text(root, 'rev-parse', 'HEAD', 'HEAD^{tree}').splitlines() == [commit, tree],
             'Assigned QA commit or tree differs')
+    landing.inspect(root / _STATE, 'dir', missing=True)
     names, index = _tracked_checkout(root, tree, private)
     require(not any(name.casefold() in ('.seap', _STATE) or name.casefold().startswith(_STATE + '/') for name in names),
             'Git tracks a protected SEAP state path')
