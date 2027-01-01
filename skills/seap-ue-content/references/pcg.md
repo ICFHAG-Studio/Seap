@@ -1,0 +1,11 @@
+# PCG boundaries and repeatable generation
+
+For seams, stale output or duplicate instances record the graph revision, component, generation mode, grid size, seed, coordinate frame and source data versions. Verify scheduling, dirty flags and cache contracts in the installed PCG plugin; do not assume editor invalidation runs at runtime.
+
+Derive random streams from stable point or cell identifiers and the world seed, not iteration order. Transform samples into one frame before quantization. Read a halo at least as wide as the neighborhood operation, but emit only for a canonical owner (for example half-open cell bounds). Compare both sides against generating their union, including negative coordinates.
+
+Cache pure transformations only when every dependency participates in the key. A world query needs tracked data changes or an uncached path. Keep actor creation and external writes out of cacheable evaluation: reconcile owned outputs by stable ID after success. A cache hit must not suppress a required write. Invalidate changed inputs and affected neighbors; discard completions from an obsolete generation. For procedural meshes validate index range, winding and collision readiness before swapping buffers.
+
+For a custom node, check the selected engine's `IPCGElement` and point-data declarations before choosing an API. A point-only transformation can read and write native value ranges without converting every input to a legacy point array; allocate the ranges you change before writing. A stage that mutates components or the world cannot use that same execution contract: keep pure work separate and publish on the owning thread after checking lifetime. Choose an editor bake for static or expensive work that need not change at runtime; keep only required updates in runtime generation and measure them on the intended server and client. A successful editor preview does not establish either runtime availability or replication.
+
+Run cold, warm, reversed cell order, changed seed and one changed border sample. Compare sorted IDs, transforms within declared tolerance and ownership, not just counts. Cancel mid-run, regenerate twice, unload and clean up; no duplicate or orphan and no deletion of hand-placed actors. Restore the input and recover the baseline.

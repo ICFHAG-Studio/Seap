@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "engine": "5.9.1+1234",
+  "target": "ExampleEditor",
+  "ue": {
+    "descriptor": "Games/Example.uproject",
+    "descriptor_sha256": "97ff06e5675ebec98acc7ae443c08a84441bf25ed2d272abb258093587094e17",
+    "engine_association": "5.9"
+  },
+  "tasks": {
+    "join": ["Join"],
+    "move": ["Move"]
+  },
+  "interactions": ["JoinThenMove"]
+}

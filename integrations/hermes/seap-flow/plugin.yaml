@@ -1,0 +1,8 @@
+name: seap-flow
+version: 0.1.0
+description: "Route technical waits on one enrolled Hermes board. No background tasks."
+author: SEAP
+provides_hooks:
+  - pre_tool_call
+provides_tools:
+  - seap_flow

@@ -1,0 +1,25 @@
+[packs]
+core = ["seap-context", "seap-workspace", "seap-gates", "seap-review", "seap-qa", "seap-architecture", "seap-debug", "seap-docs", "seap-migration", "seap-research", "seap-hermes-audit"]
+kanban = ["seap-kanban", "seap-kanban-sizing", "seap-kanban-rework"]
+game = ["seap-game", "seap-game-save"]
+unreal = ["seap-ue-cpp", "seap-ue-build", "seap-ue-test", "seap-ue-net", "seap-ue-mass", "seap-ue-abilities", "seap-ue-prediction", "seap-ue-cook", "seap-ue-presentation", "seap-ue-agents", "seap-ue-content", "seap-ue-modules"]
+editor = ["seap-ue-editor"]
+
+[roles]
+orchestrator = ["seap-context", "seap-kanban", "seap-kanban-sizing", "seap-kanban-rework", "seap-workspace", "seap-gates", "seap-game", "seap-architecture", "seap-docs"]
+architect = ["seap-context", "seap-kanban", "seap-workspace", "seap-architecture", "seap-research", "seap-gates", "seap-game", "seap-game-save", "seap-ue-cpp", "seap-ue-net", "seap-ue-mass", "seap-ue-abilities", "seap-ue-presentation", "seap-ue-agents", "seap-ue-content", "seap-ue-modules", "seap-ue-build", "seap-ue-test", "seap-ue-prediction", "seap-ue-cook", "seap-ue-editor"]
+hard_architect = ["seap-context", "seap-kanban", "seap-workspace", "seap-architecture", "seap-migration", "seap-research", "seap-gates", "seap-game", "seap-game-save", "seap-ue-cpp", "seap-ue-net", "seap-ue-mass", "seap-ue-abilities", "seap-ue-prediction", "seap-ue-presentation", "seap-ue-agents", "seap-ue-content", "seap-ue-modules", "seap-ue-build", "seap-ue-test", "seap-ue-cook", "seap-ue-editor"]
+coder = ["seap-context", "seap-kanban", "seap-kanban-rework", "seap-workspace", "seap-gates", "seap-debug", "seap-game", "seap-game-save", "seap-ue-cpp", "seap-ue-build", "seap-ue-net", "seap-ue-test", "seap-ue-mass", "seap-ue-abilities", "seap-ue-prediction", "seap-ue-editor", "seap-ue-presentation", "seap-ue-agents", "seap-ue-content", "seap-ue-modules", "seap-ue-cook"]
+hard_coder = ["seap-context", "seap-kanban", "seap-kanban-rework", "seap-workspace", "seap-gates", "seap-debug", "seap-migration", "seap-architecture", "seap-game", "seap-game-save", "seap-ue-cpp", "seap-ue-build", "seap-ue-net", "seap-ue-test", "seap-ue-mass", "seap-ue-abilities", "seap-ue-prediction", "seap-ue-editor", "seap-ue-presentation", "seap-ue-agents", "seap-ue-content", "seap-ue-modules", "seap-ue-cook"]
+reviewer = ["seap-context", "seap-kanban", "seap-kanban-rework", "seap-review", "seap-gates", "seap-architecture", "seap-migration", "seap-game", "seap-game-save", "seap-ue-cpp", "seap-ue-net", "seap-ue-mass", "seap-ue-test", "seap-ue-abilities", "seap-ue-prediction", "seap-ue-editor", "seap-ue-presentation", "seap-ue-agents", "seap-ue-content", "seap-ue-modules", "seap-ue-build", "seap-ue-cook"]
+qa_engineer = ["seap-context", "seap-kanban", "seap-kanban-rework", "seap-workspace", "seap-gates", "seap-debug", "seap-qa", "seap-game", "seap-game-save", "seap-ue-build", "seap-ue-test", "seap-ue-net", "seap-ue-mass", "seap-ue-cook", "seap-ue-abilities", "seap-ue-prediction", "seap-ue-editor", "seap-ue-presentation", "seap-ue-agents", "seap-ue-content", "seap-ue-modules", "seap-ue-cpp"]
+dev_ops = ["seap-context", "seap-kanban", "seap-workspace", "seap-gates", "seap-debug", "seap-ue-build", "seap-ue-test", "seap-ue-cook", "seap-ue-editor"]
+documentation_engineer = ["seap-context", "seap-kanban", "seap-workspace", "seap-docs", "seap-gates", "seap-game"]
+researcher = ["seap-context", "seap-kanban", "seap-research", "seap-game", "seap-ue-cpp", "seap-ue-net", "seap-ue-mass", "seap-ue-presentation", "seap-ue-agents", "seap-ue-content", "seap-ue-modules", "seap-ue-cook", "seap-ue-editor"]
+hermes_steward = ["seap-context", "seap-kanban", "seap-gates", "seap-workspace", "seap-hermes-audit", "seap-debug", "seap-docs"]
+
+# Compatibility names retain their existing role selections and base dependency.
+[board]
+seap-kanban = "For board work use"
+seap-kanban-sizing = "Compatibility route for sizing"
+seap-kanban-rework = "Compatibility route for rework"

@@ -13,7 +13,7 @@ Follow the [community guidelines](.github/CODE_OF_CONDUCT.md). Report security c
 
 ## Markdown
 
-Write in English. Use descriptive headings, relative links within the repository and a language tag on fenced code blocks. Keep line endings as LF.
+Write in English. Follow the [SEAP writing style guide](WRITING_STYLE.md). Use descriptive headings, relative links within the repository and a language tag on fenced code blocks. Keep line endings as LF.
 
 See [local setup](docs/setup.md) for the optional formatter, version requirements and per-clone Git hook. The hook never stages changes on your behalf.
 

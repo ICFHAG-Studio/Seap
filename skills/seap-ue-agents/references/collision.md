@@ -1,0 +1,7 @@
+# Physics queries and contacts
+
+For a missed hit capture world transform, shape, ignored actors, object type and both response profiles. Use a sweep for volume travel, a ray for line of sight and overlap for occupancy. Compare simple and complex geometry with debug drawing on the same frame. Check project channel assignments and physics backend before changing defaults. Cross the boundary at speed and from initial penetration; verify the expected blocking body and exactly one gameplay response.
+
+- First distinguish a missing query result from a missing event. Compare `ByChannel` (response to a trace channel), `ByObjectType` (target object types), and `ByProfile` (named query settings). Check the effective collision-enabled mode before editing config. Assign the profile before per-channel overrides; assigning it afterward can erase them.
+- For overlap events, inspect both components: both must generate overlaps, neither may ignore the other, and at least one response must be overlap. A simulated contact and a swept blocking hit are separate paths; check rigid-body hit notification for the former. In multiplayer identify which world performed the query or simulation rather than expecting a local event to replicate automatically.
+- Record `bBlockingHit`, `bStartPenetrating`, hit component, shape location and surface impact point. A point trace that succeeds while a capsule sweep starts in penetration is not a valid floor or clearance control.

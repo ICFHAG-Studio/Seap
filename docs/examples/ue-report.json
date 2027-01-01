@@ -1,0 +1,36 @@
+{
+  "ready": ["join", "move"],
+  "review": {
+    "plan": "66e13e4ce95847c265bc928351e390cb221ee1657172acbb60ed6c1d97e0dd0d",
+    "verdict": "APPROVE"
+  },
+  "build": {
+    "engine": "5.9.1+1234",
+    "target": "ExampleEditor",
+    "ue": {
+      "descriptor": "Games/Example.uproject",
+      "descriptor_sha256": "97ff06e5675ebec98acc7ae443c08a84441bf25ed2d272abb258093587094e17",
+      "engine_association": "5.9"
+    },
+    "plan": "66e13e4ce95847c265bc928351e390cb221ee1657172acbb60ed6c1d97e0dd0d",
+    "binary": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "status": "PASS"
+  },
+  "qa": {
+    "engine": "5.9.1+1234",
+    "target": "ExampleEditor",
+    "ue": {
+      "descriptor": "Games/Example.uproject",
+      "descriptor_sha256": "97ff06e5675ebec98acc7ae443c08a84441bf25ed2d272abb258093587094e17",
+      "engine_association": "5.9"
+    },
+    "plan": "66e13e4ce95847c265bc928351e390cb221ee1657172acbb60ed6c1d97e0dd0d",
+    "binary": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  "incidents": [],
+  "results": {
+    "Join": "PASS",
+    "Move": "PASS",
+    "JoinThenMove": "NOT RUN"
+  }
+}

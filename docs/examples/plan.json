@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "target": "records-cli",
+  "engine": "CPython-3.12",
+  "tasks": {
+    "import": [
+      "Import"
+    ],
+    "export": [
+      "Export"
+    ]
+  },
+  "interactions": [
+    "ImportThenExport"
+  ]
+}

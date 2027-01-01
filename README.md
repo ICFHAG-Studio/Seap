@@ -4,24 +4,70 @@
 
 **Software Engineering Agent Pipeline** · pronounced _seep_ (/siːp/)
 
-SEAP is an engineering framework for the coding agents you already use. It gives developers and reviewers a shared way to describe a change, set its boundaries and decide what evidence would show it worked.
+SEAP helps you automate software development with a team of AI agents, from planning a feature to reviewing, testing and integrating the change.
 
-**Design preview.** The handoff template and worked example are ready to use. Agent integrations, an installer and automated verification are not available yet.
+You set the goal and boundaries. Agents coordinate the work, consult each other and ask you for clarification only when a decision requires your input.
 
 ## Why SEAP?
 
-A build can pass while a player still joins a match without a character. SEAP asks the agent to report those two results separately: **build passed; multiplayer behavior not tested**. The next person knows exactly what remains to check.
+- **Save development time.** Agents work in parallel when possible and follow dependencies when they need to.
+- **Build once, test together.** Group compatible changes into a single build and QA pass instead of rebuilding the project for every task.
+- **Reduce interruptions.** Agents resolve technical questions among themselves without relying on you to coordinate every step.
+- **Keep control.** Your project defines permissions, approval requirements and verification rules. No background model calls or automatic learning are required.
 
-- **Keep project decisions in the project.** Use your own architecture, vocabulary and permission rules. Share the verification method, not a particular game's assumptions.
-- **Use only the steps the change needs.** A documentation fix may need a preview and a link check. A multiplayer change may need a second client and an independent reviewer.
-- **Make the result reproducible.** Record the revision, environment, action and observation. Distinguish a failed check from a check that never ran.
-- **Control model usage.** The templates work with a single assistant, a team or a human reviewer. They trigger no background model calls. Your AI client's settings and costs still apply.
+<details>
+<summary>See how it works</summary>
+
+Suppose a full build takes 30 minutes. If contact import and export can share a build, the team saves half an hour on a single build machine. That saving holds whether agents work in parallel or one task has to wait for the other.
+
+```mermaid
+sequenceDiagram
+    actor U as You
+    participant T as Coordinator
+    participant D as Developers
+    participant A as Architect
+    participant V as Review and QA
+    U->>T: Add contact import and export
+    T->>D: Agree on the format and checks
+    D->>A: How do we handle duplicates?
+    opt Only if the team needs your decision
+        A->>U: Merge or keep both contacts?
+        U-->>A: Keep both
+    end
+    A-->>D: Confirm the duplicate rule
+    par When independent
+        D->>T: Submit importer
+    and In parallel
+        D->>T: Submit exporter
+    end
+    T->>V: Review both changes together
+    Note over T,V: One build, one QA pass for both tasks
+    loop If a check fails
+        V-->>D: Report the failed check
+        D->>V: Submit the fix for review and retesting
+    end
+    V-->>T: Import, export and round trip passed
+    T-->>U: Report results and integration status
+```
+
+QA records separate results for import, export and the round trip. A code fix requires a fresh review, build and test run.
+
+Automatic handoffs require a [compatible agent setup](docs/install/hermes.md#when-you-need-seap-flow-local). You can also start with [manual handoffs](docs/handoff.md).
+
+</details>
+
+## What's included
+
+- Templates for assigning work, reviewing changes and reporting test results.
+- A local CLI to reserve files and shared resources across Git worktrees and check reports against a test plan.
+- Optional [Hermes profiles and procedures](docs/install/hermes.md) for eleven roles.
+- Optional [Unreal Engine tools](docs/install/unreal.md) for project setup and verification.
 
 ## Getting started
 
-Copy the [handoff template](docs/handoff.md) into an issue or coding session. Replace the example with one behavior from your project. No installation is required.
+Copy the [handoff template](docs/handoff.md) into an issue or coding session. Describe one outcome and the check that would prove it. No installation is required.
 
-The [Unreal Engine example](docs/handoff.md#example-a-player-joins-a-running-match) shows what to report when only the build has been checked.
+For repeatable checks, follow the [project workflow](docs/workflow.md). To connect SEAP to your project or agent tools, see [installation](docs/install.md).
 
 ## Safety and responsibility
 
@@ -33,7 +79,7 @@ Mistakes can cause data loss, disclosure of confidential information or unexpect
 
 [Report a problem or suggest an improvement](https://github.com/ICFHAG-Studio/Seap/issues/new/choose), or read the [contribution guide](CONTRIBUTING.md) before sending a pull request. For sensitive issues, use the [private reporting channel](.github/SECURITY.md).
 
-The optional Markdown workflow uses Node.js 22.9+ with compatible npm 10 or 11 and Prettier 3.8.1. The optional Git hook also needs Git 2.9+ and Bash 4.4+. See [local setup](docs/setup.md) for commands and tested versions.
+See [local setup](docs/setup.md) for contributor tools and the [changelog](CHANGELOG.md) for version history.
 
 ## Support SEAP
 
@@ -43,6 +89,6 @@ Share a reproducible example, improve the documentation or star the repository. 
 
 Copyright 2026 [Anatoly (@Segitaru)](https://github.com/Segitaru). SEAP is a project of [ICFHAG Studio](https://github.com/ICFHAG-Studio).
 
-Code and documentation are licensed under the [Apache License 2.0](LICENSE). [Separate terms](assets/brand/BRANDING.md) apply to the artwork.
+SEAP code and documentation are licensed under the [Apache License 2.0](LICENSE). [Separate terms](assets/brand/BRANDING.md) apply to the artwork.
 
 When distributing a derivative work, include a readable copy of the applicable attribution from [NOTICE](NOTICE) as described in section 4(d). A separate promotional link or GitHub fork is not required.

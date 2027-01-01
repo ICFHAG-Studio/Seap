@@ -1,5 +1,9 @@
 * text=auto
 *.md text eol=lf
+*.toml text eol=lf
+*.py text eol=lf
+*.in text eol=lf
+*.ignore text eol=lf
 *.svg text eol=lf
 *.json text eol=lf
 .editorconfig text eol=lf

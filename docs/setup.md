@@ -1,6 +1,8 @@
 # Local setup for SEAP contributors
 
-The [handoff template](handoff.md) is plain text. No account, API key, game engine, AI client or package installation is required to read it. This guide covers **editing the repository**, not installing an agent.
+The [handoff template](handoff.md) is plain text. No account, API key, AI client or package installation is required to read it. This guide covers **editing the repository**, not installing an agent.
+
+For project initialization and optional integrations, see [installation](install.md).
 
 ## Tools by task
 

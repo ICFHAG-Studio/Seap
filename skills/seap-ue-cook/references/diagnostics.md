@@ -1,0 +1,6 @@
+# Diagnose a cook, stage or packaged startup failure
+
+1. Pin the descriptor, engine, SDK and target role (client, game or dedicated server), platform and configuration from the project wrapper. Read the first failing UBT/UHT/UAT phase and its underlying log, not just the final AutomationTool exit summary. A successful Editor target or an old binary does not prove a fresh target build.
+2. If a package is absent from cook output, trace its root map, hard/soft references, asset-manager rules, plugin mount and platform or target filters. Compare one missing package to a known-included control. Verify real asset data rather than LFS pointer text before diagnosing missing content. An in-memory bake or editor load is not cook reachability evidence.
+3. If cook produced the package, verify the exact staging manifest and container contents for that candidate. If it is staged but unloadable, check mount order, package path, redirectors, module availability and the first runtime load error. Check disk and cache ownership before any cleanup; do not erase shared cache or another candidate to diagnose a single failure.
+4. When authorized to run, launch the actual staged target with fresh logs, separately checking each required server/client artifact and travel or join path. Record artifact identity and phase-specific evidence; leave unavailable configurations NOT RUN.
